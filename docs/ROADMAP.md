@@ -8,11 +8,11 @@
 
 \- \[x] Paso 2: Crear el proyecto
 
-\- \[ ] Paso 3: GitHub
+\- \[x] Paso 3: GitHub
 
-\- \[ ] Paso 4: Vercel
+\- \[x] Paso 4: Vercel
 
-\- \[ ] Paso 5: Base de datos Turso (desde Vercel)
+\- \[x] Paso 5: Base de datos Turso (desde Vercel)
 
 \- \[ ] Paso 6: Login, roles y Usuarios
 
