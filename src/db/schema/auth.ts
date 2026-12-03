@@ -17,6 +17,10 @@ export const user = sqliteTable("user", {
   banned: integer("banned", { mode: "boolean" }).default(false),
   banReason: text("ban_reason"),
   banExpires: integer("ban_expires", { mode: "timestamp_ms" }),
+  // Paso 7: cambio de contraseña obligatorio y último acceso
+  mustChangePassword: integer("must_change_password", { mode: "boolean" }).notNull().default(false),
+  lastLoginAt: integer("last_login_at", { mode: "timestamp_ms" }),
+
 });
 
 // Sesiones abiertas (cada dispositivo donde el usuario inició sesión)

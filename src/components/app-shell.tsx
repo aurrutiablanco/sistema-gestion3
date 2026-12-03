@@ -50,7 +50,9 @@ export function AppShell({ nombre, usuario, rol, iniciales, permitidos, children
 
   const visibles = MODULOS.filter((m) => permitidos.includes(m.key));
   const actual = MODULOS.find((m) => pathname.startsWith(m.href));
-  const titulo = pathname === "/" ? "Inicio" : actual?.nombre ?? "";
+  const titulo =
+    pathname === "/" ? "Inicio" : pathname === "/perfil" ?
+"Mi perfil" : actual?.nombre ?? "";
 
   async function salir() {
     await authClient.signOut();
@@ -108,19 +110,27 @@ export function AppShell({ nombre, usuario, rol, iniciales, permitidos, children
           </button>
         </div>
 
-        {/* Tarjeta del usuario */}
-        <div className="mb-3 mt-1 flex items-center gap-3 rounded-[10px] border border-line bg-canvas p-3.5">
+        {/* Tarjeta del usuario: lleva a "Mi perfil" */}
+        <Link
+          href="/perfil"
+          onClick={cerrar}
+          className="mb-3 mt-1 flex items-center gap-3 rounded-[10px] border border-line bg-canvas p-3.5"
+        >
           <div className="grid size-12 shrink-0 place-items-center rounded-full bg-soot font-medium text-white">
-{iniciales}
+            {iniciales}
           </div>
-          <div className="min-w-0">
+          <div className="min-w-0 flex-1">
             <p className="truncate font-medium leading-tight text-ink">{nombre}</p>
             <p className="truncate text-[12.5px]">@{usuario}</p>
             <span className="mt-1 inline-block rounded-full border border-line bg-card px-2.5 text-[11px] leading-[1.8] text-ink">
               {rol}
             </span>
           </div>
-        </div>
+          <span className="flex items-center text-[12px] text-ash">
+            Mi perfil
+            <ChevronRight size={14} />
+          </span>
+        </Link>
 
         {/* Secciones */}
         <div className="flex-1 overflow-y-auto">
@@ -146,7 +156,7 @@ export function AppShell({ nombre, usuario, rol, iniciales, permitidos, children
                     return (
                       <div key={m.key} className={`${fila(false)} text-ash`} aria-disabled>
                         <span className={circulo(false)}>
-                          <Icono size={18} strokeWidth={1.6} />
+<Icono size={18} strokeWidth={1.6} />
                         </span>
                         <span className="flex-1">{m.nombre}</span>
                         <span className="rounded-full border border-line px-2 text-[9.5px] leading-[1.7]">
