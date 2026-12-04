@@ -4,7 +4,8 @@ import { defaultStatements, adminAc } from "better-auth/plugins/admin/access";
 // Módulos del sistema y acciones posibles
 export const statement = {
   ...defaultStatements, // permisos de gestión de usuarios y sesiones
-  inventario: ["ver", "editar"],
+  // inventario: "costos" = ver el costo de compra y el valor del inventario
+  inventario: ["ver", "editar", "costos"],
   despachos: ["ver", "editar"],
   facturacion: ["ver", "editar"],
   clientes: ["ver", "editar"],
@@ -18,7 +19,7 @@ export const ac = createAccessControl(statement);
 // Administrador: todo, incluida la gestión de usuarios
 export const administrador = ac.newRole({
   ...adminAc.statements,
-  inventario: ["ver", "editar"],
+  inventario: ["ver", "editar", "costos"],
   despachos: ["ver", "editar"],
   facturacion: ["ver", "editar"],
   clientes: ["ver", "editar"],
@@ -29,7 +30,7 @@ export const administrador = ac.newRole({
 
 // Gerente: todos los módulos, sin gestión de usuarios
 export const gerente = ac.newRole({
-  inventario: ["ver", "editar"],
+  inventario: ["ver", "editar", "costos"],
   despachos: ["ver", "editar"],
   facturacion: ["ver", "editar"],
   clientes: ["ver", "editar"],

@@ -15,6 +15,20 @@
       "when": 1796263525370,
       "tag": "0001_nasty_vengeance",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796342783257,
+      "tag": "0002_inventario",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "6",
+      "when": 1796342784037,
+      "tag": "0003_almacen_principal",
+      "breakpoints": true
     }
   ]
 }
