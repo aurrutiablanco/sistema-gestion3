@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { KeyRound, LogIn, ShieldAlert, UserCog } from "lucide-react";
+import { KeyRound, LogIn, Package, ShieldAlert, UserCog } from "lucide-react";
 import { tiempoRelativo } from "@/lib/tiempo";
 
 export type Evento = {
@@ -18,6 +18,7 @@ export type Evento = {
 
 const FILTROS = [
   { clave: "todo", nombre: "Todo" },
+  { clave: "inventario", nombre: "Inventario" },
   { clave: "usuarios", nombre: "Usuarios" },
   { clave: "accesos", nombre: "Accesos" },
   { clave: "seguridad", nombre: "Seguridad" },
@@ -40,6 +41,17 @@ function frase(e: Evento) {
     "sesion.desactivado": `Usuario desactivado intentó entrar: ${e.objetivo}`,
     "clave.cambiada": `${e.actor} cambió su contraseña`,
     "bloqueo.ultimo_admin": `Bloqueado: ${e.actor} intentó quitar el acceso de administrador a ${e.objetivo}`,
+    "inventario.entrada": `${e.actor} registró una entrada de ${e.objetivo}`,
+    "inventario.salida": `${e.actor} registró una salida de ${e.objetivo}`,
+    "inventario.ajuste": `${e.actor} registró un ajuste en ${e.objetivo}`,
+    "inventario.traslado": `${e.actor} trasladó ${e.objetivo}`,
+    "inventario.anulacion": `${e.actor} anuló un movimiento de ${e.objetivo}`,
+    "inventario.producto_creado": `${e.actor} creó el producto ${e.objetivo}`,
+    "inventario.producto_editado": `${e.actor} editó el producto ${e.objetivo}`,
+    "inventario.producto_activado": `${e.actor} activó el producto ${e.objetivo}`,
+    "inventario.producto_desactivado": `${e.actor} desactivó el producto ${e.objetivo}`,
+    "inventario.categoria_creada": `${e.actor} creó la categoría ${e.objetivo}`,
+    "inventario.almacen_creado": `${e.actor} creó el almacén ${e.objetivo}`,
   };
   return textos[e.accion] ?? e.accion;
 }
@@ -47,7 +59,15 @@ function frase(e: Evento) {
 function Icono({ e }: { e: Evento }) {
   const alerta = e.accion === "sesion.fallida" || e.accion === "sesion.desactivado" || e.categoria === "seguridad";
   const Comp =
-    e.categoria === "usuarios" ? UserCog : e.accion.startsWith("clave") ? KeyRound : alerta ? ShieldAlert : LogIn;
+    e.categoria === "inventario"
+      ? Package
+      : e.categoria === "usuarios"
+        ? UserCog
+        : e.accion.startsWith("clave")
+          ? KeyRound
+          : alerta
+            ? ShieldAlert
+            : LogIn;
   return (
     <span
       className={`grid size-[30px] shrink-0 place-items-center rounded-full border ${
@@ -83,7 +103,8 @@ export function BitacoraLista({ eventos, ahora }: { eventos: Evento[]; ahora: nu
       </div>
 
       <p className="mt-3 text-[12.5px]">
-        {visibles.length} {visibles.length === 1 ? "movimiento" : "movimientos"} · los más recientes primero</p>
+        {visibles.length} {visibles.length === 1 ? "movimiento" : "movimientos"} · los más recientes primero
+      </p>
 
       <ul className="mt-2 rounded-[10px] border border-line bg-card px-3.5 shadow-card">
         {visibles.map((e) => (

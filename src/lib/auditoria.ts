@@ -1,7 +1,7 @@
 import { db } from "@/db";
 import { bitacora } from "@/db/schema";
 
-export type Categoria = "usuarios" | "accesos" | "seguridad";
+export type Categoria = "usuarios" | "accesos" | "seguridad" | "inventario";
 
 type Registro = {
   accion: string;
