@@ -63,7 +63,7 @@ export function AppShell({ nombre, usuario, rol, iniciales, permitidos, children
   return (
     <>
       {/* Barra superior */}
-      <header className="sticky top-0 z-30 border-b border-line bg-canvas/95 pt-[env(safe-area-inset-top)] backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-line bg-canvas/95 pt-[env(safe-area-inset-top)] backdrop-blur print:hidden">
         <div className="mx-auto flex h-14 max-w-md items-center px-3">
           <button
             onClick={() => setAbierto(true)}

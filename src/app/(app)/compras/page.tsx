@@ -23,6 +23,14 @@ const fmtFecha = new Intl.DateTimeFormat("es-VE", {
   year: "numeric",
 });
 
+const fmtFechaHora = new Intl.DateTimeFormat("es-VE", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 async function Contenido() {
   const session = await getSession();
   if (!session) redirect("/login");
@@ -33,6 +41,7 @@ async function Contenido() {
   }
 
   const puedeEditar = puede(role, "compras", "editar");
+  const esAdmin = role === "administrador";
   const ahora = ahoraMs();
 
   const [comprasDb, itemsDb, almacenesDb] = await Promise.all([
@@ -41,10 +50,7 @@ async function Contenido() {
       .from(compra)
       .orderBy(desc(compra.fecha), desc(compra.creadoEn))
       .limit(200),
-    db
-      .select()
-      .from(compraItem)
-      .orderBy(asc(compraItem.renglon)),
+    db.select().from(compraItem).orderBy(asc(compraItem.renglon)),
     db.select().from(almacen),
   ]);
 
@@ -76,24 +82,41 @@ async function Contenido() {
   const filas: CompraFila[] = comprasDb.map((c) => ({
     id: c.id,
     numero: c.numero,
+    numeroFactura: c.numeroFactura,
     fechaTexto: fmtFecha.format(c.fecha),
-    fechaEntregaTexto: c.fechaEntrega ? fmtFecha.format(c.fechaEntrega) : null,
+    fechaRegistroTexto: fmtFechaHora.format(c.creadoEn),
     creadoMs: c.creadoEn.getTime(),
     condicionPago: c.condicionPago,
     estado: c.estado,
+    proveedorCodigo: c.proveedorCodigo,
     proveedorRif: c.proveedorRif,
     proveedorNombre: c.proveedorNombre,
     almacenNombre: almPorId.get(c.almacenId) ?? "Principal",
     descripcion: c.descripcion,
+    observacionFinal: c.observacionFinal,
     subtotal: c.subtotal,
     descuentoPct: c.descuentoPct,
     descuentoMonto: c.descuentoMonto,
     recargoMonto: c.recargoMonto,
     ivaMonto: c.ivaMonto,
     total: c.total,
+    tasaCambio: c.tasaCambio,
+    montoBs: c.montoBs,
+    monedaPago: c.monedaPago,
+    estadoPago: c.estadoPago,
+    montoPagado: c.montoPagado,
+    montoPagadoUsd: c.montoPagadoUsd,
+    saldoPendienteUsd: c.saldoPendienteUsd,
     usuarioNombre: c.usuarioNombre,
     items: itemsPorCompra.get(c.id) ?? [],
   }));
 
-  return <ComprasLista compras={filas} puedeEditar={puedeEditar} ahora={ahora} />;
+  return (
+    <ComprasLista
+      compras={filas}
+      puedeEditar={puedeEditar}
+      esAdmin={esAdmin}
+      ahora={ahora}
+    />
+  );
 }

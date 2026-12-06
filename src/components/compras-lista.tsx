@@ -5,20 +5,28 @@ import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   CheckCircle2,
-  ChevronRight,
   Clock,
+  Download,
+  FileText,
+  MoreHorizontal,
+  Pencil,
   Plus,
   RotateCcw,
   Search,
   ShoppingBag,
   X,
 } from "lucide-react";
+import { formatoDinero, type Medida } from "@/lib/inventario/numeros";
 import {
-  deMilesimas,
-  formatoCantidad,
-  formatoDinero,
-  type Medida,
-} from "@/lib/inventario/numeros";
+  ESTADO_PAGO_LABEL,
+  MONEDAS_LABEL,
+  formatoBs,
+  formatoMoneda,
+  formatoTasa,
+  type EstadoPago,
+  type MonedaPago,
+} from "@/lib/compras/formato";
+import { descargarCsvCompra } from "@/lib/compras/exportar";
 import { tiempoRelativo } from "@/lib/tiempo";
 import {
   anularCompraAction,
@@ -46,40 +54,45 @@ export type CompraItemFila = {
 export type CompraFila = {
   id: string;
   numero: string;
+  numeroFactura: string | null;
   fechaTexto: string;
-  fechaEntregaTexto: string | null;
+  fechaRegistroTexto: string;
   creadoMs: number;
   condicionPago: "contado" | "credito";
   estado: "pendiente" | "confirmada" | "anulada";
+  proveedorCodigo: string | null;
   proveedorRif: string | null;
   proveedorNombre: string;
   almacenNombre: string;
   descripcion: string | null;
+  observacionFinal: string | null;
   subtotal: number;
   descuentoPct: number;
   descuentoMonto: number;
   recargoMonto: number;
   ivaMonto: number;
   total: number;
+  tasaCambio: number;
+  montoBs: number;
+  monedaPago: MonedaPago;
+  estadoPago: EstadoPago;
+  montoPagado: number;
+  montoPagadoUsd: number;
+  saldoPendienteUsd: number;
   usuarioNombre: string | null;
   items: CompraItemFila[];
 };
 
 const FILTROS = [
   { clave: "todas", nombre: "Todas" },
-  { clave: "confirmada", nombre: "Procesadas" },
+  { clave: "confirmada", nombre: "Confirmadas" },
   { clave: "pendiente", nombre: "Pendientes" },
-  { clave: "credito", nombre: "Crédito" },
+  { clave: "saldo", nombre: "Con saldo" },
   { clave: "anulada", nombre: "Anuladas" },
 ] as const;
 
-function formatoPct(centesimas: number) {
-  const n = centesimas / 100;
-  return `${new Intl.NumberFormat("es-VE", { maximumFractionDigits: 2 }).format(n)}%`;
-}
-
 function etiquetaEstado(estado: CompraFila["estado"]) {
-  if (estado === "confirmada") return "Procesada";
+  if (estado === "confirmada") return "Confirmada";
   if (estado === "pendiente") return "Pendiente";
   return "Anulada";
 }
@@ -93,10 +106,12 @@ function claseBadgeEstado(estado: CompraFila["estado"]) {
 export function ComprasLista({
   compras,
   puedeEditar,
+  esAdmin,
   ahora,
 }: {
   compras: CompraFila[];
   puedeEditar: boolean;
+  esAdmin: boolean;
   ahora: number;
 }) {
   const router = useRouter();
@@ -110,18 +125,18 @@ export function ComprasLista({
   const [errorHoja, setErrorHoja] = useState("");
 
   const resumen = useMemo(() => {
-    let totalProcesadas = 0;
+    let totalConfirmadas = 0;
     let pendientes = 0;
-    let totalCredito = 0;
+    let saldoPorPagar = 0;
     for (const c of compras) {
       if (c.estado === "confirmada") {
-        totalProcesadas += c.total;
-        if (c.condicionPago === "credito") totalCredito += c.total;
+        totalConfirmadas += c.total;
+        saldoPorPagar += c.saldoPendienteUsd;
       } else if (c.estado === "pendiente") {
         pendientes++;
       }
     }
-    return { totalProcesadas, pendientes, totalCredito };
+    return { totalConfirmadas, pendientes, saldoPorPagar };
   }, [compras]);
 
   const filtradas = useMemo(() => {
@@ -130,27 +145,32 @@ export function ComprasLista({
       if (filtro === "confirmada" && c.estado !== "confirmada") return false;
       if (filtro === "pendiente" && c.estado !== "pendiente") return false;
       if (filtro === "anulada" && c.estado !== "anulada") return false;
-      if (filtro === "credito" && (c.condicionPago !== "credito" || c.estado === "anulada")) {
+      if (
+        filtro === "saldo" &&
+        (c.estado === "anulada" || c.saldoPendienteUsd <= 0)
+      ) {
         return false;
       }
       if (!q) return true;
       return (
         c.numero.toLowerCase().includes(q) ||
+        (c.numeroFactura ?? "").toLowerCase().includes(q) ||
         c.proveedorNombre.toLowerCase().includes(q) ||
+        (c.proveedorCodigo ?? "").toLowerCase().includes(q) ||
         (c.proveedorRif ?? "").toLowerCase().includes(q) ||
         (c.descripcion ?? "").toLowerCase().includes(q)
       );
     });
   }, [busqueda, filtro, compras]);
 
-  function abrirDetalle(c: CompraFila) {
+  function abrirMenu(c: CompraFila) {
     setSel(c);
     setConfirmandoAnular(false);
     setMotivoAnular("");
     setErrorHoja("");
   }
 
-  function cerrarDetalle() {
+  function cerrarMenu() {
     if (ocupado) return;
     setSel(null);
     setConfirmandoAnular(false);
@@ -164,10 +184,7 @@ export function ComprasLista({
     setOcupado(true);
     const res = await procesarCompraAction(sel.id);
     setOcupado(false);
-    if (!res.ok) {
-      setErrorHoja(res.mensaje);
-      return;
-    }
+    if (!res.ok) return setErrorHoja(res.mensaje);
     setSel(null);
     setAviso(res.mensaje);
     router.refresh();
@@ -179,10 +196,7 @@ export function ComprasLista({
     setOcupado(true);
     const res = await anularCompraAction(sel.id, motivoAnular);
     setOcupado(false);
-    if (!res.ok) {
-      setErrorHoja(res.mensaje);
-      return;
-    }
+    if (!res.ok) return setErrorHoja(res.mensaje);
     setSel(null);
     setConfirmandoAnular(false);
     setMotivoAnular("");
@@ -204,9 +218,9 @@ export function ComprasLista({
       {/* Resumen superior */}
       <div className="grid grid-cols-3 gap-2">
         <div className="rounded-[10px] border border-line bg-card px-3 py-2.5 shadow-card">
-          <p className="text-[11px] uppercase tracking-[0.04em] text-ash">Procesadas</p>
+          <p className="text-[11px] uppercase tracking-[0.04em] text-ash">Confirmadas</p>
           <p className="truncate font-display text-lg text-ink">
-            {formatoDinero(resumen.totalProcesadas)}
+            {formatoDinero(resumen.totalConfirmadas)}
           </p>
         </div>
         <button
@@ -225,12 +239,12 @@ export function ComprasLista({
         </button>
         <button
           type="button"
-          onClick={() => setFiltro(filtro === "credito" ? "todas" : "credito")}
+          onClick={() => setFiltro(filtro === "saldo" ? "todas" : "saldo")}
           className="rounded-[10px] border border-line bg-card px-3 py-2.5 text-left shadow-card"
         >
-          <p className="text-[11px] uppercase tracking-[0.04em] text-ash">Crédito</p>
+          <p className="text-[11px] uppercase tracking-[0.04em] text-ash">Por pagar</p>
           <p className="truncate font-display text-lg text-ink">
-            {formatoDinero(resumen.totalCredito)}
+            {formatoDinero(resumen.saldoPorPagar)}
           </p>
         </button>
       </div>
@@ -241,7 +255,7 @@ export function ComprasLista({
         <input
           value={busqueda}
           onChange={(e) => setBusqueda(e.target.value)}
-          placeholder="Buscar nº, proveedor, RIF o nota"
+          placeholder="Buscar compra, factura, proveedor o RIF"
           className="h-full flex-1 bg-transparent text-base text-ink outline-none placeholder:text-warm"
         />
         {busqueda && (
@@ -275,17 +289,21 @@ export function ComprasLista({
       </div>
 
       <p className="mt-2.5 text-[12.5px]">
-        {filtradas.length} {filtradas.length === 1 ? "compra" : "compras"} · más recientes primero
+        {filtradas.length} {filtradas.length === 1 ? "compra" : "compras"} · toca{" "}
+        <b className="text-ink">⋯</b> para ver monto Bs, formato factura o exportar
       </p>
 
       {/* Lista de compras */}
       <ul className="mt-2 rounded-[10px] border border-line bg-card px-3.5 shadow-card">
         {filtradas.map((c) => (
-          <li key={c.id} className="border-b border-line last:border-b-0">
+          <li
+            key={c.id}
+            className="flex items-center gap-2.5 border-b border-line py-3 last:border-b-0"
+          >
             <button
               type="button"
-              onClick={() => abrirDetalle(c)}
-              className="flex w-full items-center gap-3 py-3 text-left"
+              onClick={() => abrirMenu(c)}
+              className="flex min-w-0 flex-1 items-center gap-3 text-left"
             >
               <span
                 className={`grid size-9 shrink-0 place-items-center rounded-full border ${
@@ -306,33 +324,31 @@ export function ComprasLista({
               </span>
 
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span
-                    className={`truncate font-medium ${
-                      c.estado === "anulada" ? "text-ash line-through" : "text-ink"
-                    }`}
-                  >
-                    {c.proveedorNombre}
-                  </span>
-                </div>
+                <p
+                  className={`truncate font-medium ${
+                    c.estado === "anulada" ? "text-ash line-through" : "text-ink"
+                  }`}
+                >
+                  {c.proveedorNombre}
+                </p>
                 <p className="mt-0.5 truncate text-[12px]">
-                  <span className="font-medium text-ink">{c.numero}</span>
-                  {" · "}
-                  {c.fechaTexto}
-                  {" · "}
-                  {c.items.length} {c.items.length === 1 ? "art." : "arts."}
+                  <span className="font-mono font-medium text-ink">{c.numero}</span>
+                  {c.numeroFactura ? ` · Fact. ${c.numeroFactura}` : ""}
+                  {` · ${c.fechaTexto}`}
                 </p>
                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
                   <span
-                    className={`rounded-full border px-2 py-0.2 text-[10.5px] font-medium ${claseBadgeEstado(
+                    className={`rounded-full border px-2 text-[10.5px] font-medium ${claseBadgeEstado(
                       c.estado
                     )}`}
                   >
                     {etiquetaEstado(c.estado)}
                   </span>
-                  <span className="rounded-full border border-line bg-canvas px-2 text-[10.5px] text-warm">
-                    {c.condicionPago === "credito" ? "Crédito" : "Contado"}
-                  </span>
+                  {c.estado !== "anulada" && (
+                    <span className="rounded-full border border-line bg-canvas px-2 text-[10.5px] text-warm">
+                      {ESTADO_PAGO_LABEL[c.estadoPago]} · {c.monedaPago}
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -344,9 +360,24 @@ export function ComprasLista({
                 >
                   {formatoDinero(c.total)}
                 </p>
-                <p className="text-[11px] text-ash">{tiempoRelativo(c.creadoMs, ahora)}</p>
+                {c.montoBs > 0 ? (
+                  <p className="text-[11px] font-medium text-cyan-edge">
+                    {formatoBs(c.montoBs)}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-ash">{tiempoRelativo(c.creadoMs, ahora)}</p>
+                )}
               </div>
-              <ChevronRight size={16} className="shrink-0 text-ash" />
+            </button>
+
+            {/* Botón "..." solicitado */}
+            <button
+              type="button"
+              onClick={() => abrirMenu(c)}
+              aria-label={`Opciones de ${c.numero}`}
+              className="grid size-9 shrink-0 place-items-center rounded-full border border-line bg-canvas text-ink hover:border-cyan-edge"
+            >
+              <MoreHorizontal size={17} />
             </button>
           </li>
         ))}
@@ -373,9 +404,9 @@ export function ComprasLista({
         </div>
       )}
 
-      {/* Hoja de detalle de compra */}
+      {/* HOJA INFERIOR DEL MENÚ "..." (exacta al Mockup 4) */}
       <div
-        onClick={cerrarDetalle}
+        onClick={cerrarMenu}
         aria-hidden
         className={`fixed inset-0 z-40 bg-ink/25 backdrop-blur-[3px] transition-opacity duration-300 ${
           sel ? "opacity-100" : "pointer-events-none opacity-0"
@@ -383,7 +414,7 @@ export function ComprasLista({
       />
       <div
         role="dialog"
-        aria-label="Detalle de compra"
+        aria-label="Opciones de compra"
         inert={!sel}
         className={`fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[88dvh] max-w-md flex-col rounded-t-2xl border-t border-line bg-card transition-transform duration-300 ${
           sel ? "translate-y-0" : "translate-y-full"
@@ -394,7 +425,7 @@ export function ComprasLista({
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <h2 className="truncate font-display text-[21px] tracking-[-0.02em] text-ink">
+                <h2 className="truncate font-display text-[22px] tracking-[-0.02em] text-ink">
                   {sel?.numero ?? ""}
                 </h2>
                 {sel && (
@@ -409,12 +440,12 @@ export function ComprasLista({
               </div>
               <p className="truncate text-[13px] text-warm">
                 {sel?.proveedorNombre}
-                {sel?.proveedorRif ? ` · ${sel.proveedorRif}` : ""}
+                {sel?.numeroFactura ? ` · Fact. ${sel.numeroFactura}` : ""}
               </p>
             </div>
             <button
               type="button"
-              onClick={cerrarDetalle}
+              onClick={cerrarMenu}
               aria-label="Cerrar"
               className="grid size-9 shrink-0 place-items-center rounded-full border border-line text-ink"
             >
@@ -425,142 +456,106 @@ export function ComprasLista({
 
         {sel && (
           <div className="flex-1 overflow-y-auto px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-            {/* Datos de cabecera */}
-            <dl className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-[10px] border border-line bg-canvas p-3 text-[12.5px]">
-              <div>
-                <dt className="text-[11px] uppercase tracking-[0.04em] text-ash">Fecha</dt>
-                <dd className="font-medium text-ink">{sel.fechaTexto}</dd>
-              </div>
-              <div>
-                <dt className="text-[11px] uppercase tracking-[0.04em] text-ash">Condición</dt>
-                <dd className="font-medium text-ink">
-                  {sel.condicionPago === "credito" ? "Crédito" : "Contado"}
-                </dd>
-              </div>
-              <div>
-                <dt className="text-[11px] uppercase tracking-[0.04em] text-ash">Almacén</dt>
-                <dd className="font-medium text-ink">{sel.almacenNombre}</dd>
-              </div>
-              <div>
-                <dt className="text-[11px] uppercase tracking-[0.04em] text-ash">
-                  {sel.fechaEntregaTexto ? "Entrega" : "Registró"}
-                </dt>
-                <dd className="truncate font-medium text-ink">
-                  {sel.fechaEntregaTexto ?? sel.usuarioNombre ?? "—"}
-                </dd>
-              </div>
-              {sel.descripcion && (
-                <div className="col-span-2 border-t border-line pt-2">
-                  <dt className="text-[11px] uppercase tracking-[0.04em] text-ash">
-                    Descripción
-                  </dt>
-                  <dd className="text-ink">{sel.descripcion}</dd>
-                </div>
-              )}
-            </dl>
-
-            {/* Renglones */}
-            <h3 className="mb-2 mt-4 text-[12px] font-medium uppercase tracking-[0.05em] text-ash">
-              Detalle ({sel.items.length} {sel.items.length === 1 ? "renglón" : "renglones"})
-            </h3>
-            <ul className="rounded-[10px] border border-line bg-card px-3">
-              {sel.items.map((it) => {
-                const textoEmpaque = it.enEmpaques
-                  ? `${new Intl.NumberFormat("es-VE", { maximumFractionDigits: 3 }).format(
-                      deMilesimas(it.cantidadIngresada)
-                    )} ${(it.empaqueNombre || "bulto").toLowerCase()}`
-                  : null;
-                return (
-                  <li
-                    key={it.id}
-                    className="border-b border-line py-2.5 text-[12.5px] last:border-b-0"
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <p className="font-medium leading-snug text-ink">
-                          {it.renglon}. {it.productoNombre}
-                        </p>
-                        <p className="text-[11.5px] text-ash">
-                          {it.productoCodigo} · {it.almacenNombre}
-                        </p>
-                      </div>
-                      <p className="shrink-0 font-medium text-ink">
-                        {formatoDinero(it.neto)}
-                      </p>
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11.5px] text-warm">
-                      <span>
-                        {textoEmpaque
-                          ? `${textoEmpaque} (${formatoCantidad(it.cantidad, it.medida)})`
-                          : formatoCantidad(it.cantidad, it.medida)}
-                      </span>
-                      <span>× {formatoDinero(it.costoUnitario)}</span>
-                      {it.descuentoPct > 0 && (
-                        <span>Desc. {formatoPct(it.descuentoPct)}</span>
-                      )}
-                      {it.ivaPct > 0 && <span>IVA {formatoPct(it.ivaPct)}</span>}
-                    </div>
-                  </li>
-                );
-              })}
-            </ul>
-
-            {/* Totales */}
-            <dl className="mt-3 space-y-1.5 rounded-[10px] border border-line bg-canvas p-3.5 text-[13px]">
-              <div className="flex justify-between">
-                <dt>Subtotal</dt>
-                <dd className="text-ink">{formatoDinero(sel.subtotal)}</dd>
-              </div>
-              {sel.descuentoMonto > 0 && (
-                <div className="flex justify-between">
-                  <dt>Descuento ({formatoPct(sel.descuentoPct)})</dt>
-                  <dd className="text-ink">−{formatoDinero(sel.descuentoMonto)}</dd>
-                </div>
-              )}
-              {sel.recargoMonto > 0 && (
-                <div className="flex justify-between">
-                  <dt>Recargo / Flete</dt>
-                  <dd className="text-ink">+{formatoDinero(sel.recargoMonto)}</dd>
-                </div>
-              )}
-              <div className="flex justify-between">
-                <dt>I.V.A.</dt>
-                <dd className="text-ink">{formatoDinero(sel.ivaMonto)}</dd>
-              </div>
-              <div className="flex items-baseline justify-between border-t border-line pt-2">
-                <dt className="font-medium text-ink">Total</dt>
-                <dd className="font-display text-xl text-ink">
+            {/* Resumen financiero 3 columnas: Monto $, Tasa día, Monto Bs */}
+            <div className="grid grid-cols-3 divide-x divide-line rounded-[12px] border border-line bg-canvas py-3 text-center">
+              <div className="px-2">
+                <p className="text-[11px] text-ash">Monto $</p>
+                <p className="mt-0.5 truncate font-display text-[15px] text-ink">
                   {formatoDinero(sel.total)}
-                </dd>
+                </p>
               </div>
-            </dl>
+              <div className="px-2">
+                <p className="text-[11px] text-ash">Tasa día</p>
+                <p className="mt-0.5 truncate font-display text-[15px] text-ink">
+                  {formatoTasa(sel.tasaCambio)}
+                </p>
+              </div>
+              <div className="px-2">
+                <p className="text-[11px] text-ash">Monto Bs</p>
+                <p className="mt-0.5 truncate font-display text-[15px] text-cyan-edge">
+                  {sel.montoBs > 0 ? formatoBs(sel.montoBs) : "—"}
+                </p>
+              </div>
+            </div>
+
+            {/* Línea de pago / abono / saldo + fechas */}
+            <p className="mt-2.5 text-center text-[12px] text-warm">
+              Pago: <b className="text-ink">{MONEDAS_LABEL[sel.monedaPago]}</b>
+              {" · "}
+              {sel.estadoPago === "pagado"
+                ? "Pagada completa"
+                : sel.estadoPago === "abonado"
+                  ? `Abonado ${formatoMoneda(sel.montoPagado, sel.monedaPago)} · Saldo ${formatoDinero(sel.saldoPendienteUsd)}`
+                  : `Saldo pendiente ${formatoDinero(sel.saldoPendienteUsd)}`}
+            </p>
+            <p className="mt-0.5 text-center text-[11.5px] text-ash">
+              Fact: {sel.fechaTexto} · Reg: {sel.fechaRegistroTexto} · {sel.almacenNombre}
+            </p>
+
+            {(sel.observacionFinal || sel.descripcion) && (
+              <p className="mt-2.5 rounded-lg border border-line bg-canvas px-3 py-2 text-[12px] text-ink">
+                {sel.observacionFinal || sel.descripcion}
+              </p>
+            )}
 
             {errorHoja && (
               <p
                 role="alert"
-                className="mt-3 rounded-md border border-line bg-canvas px-3 py-2 text-[13px] text-ink"
+                className="mt-3 rounded-md border border-line-strong bg-canvas px-3 py-2 text-[13px] text-ink"
               >
                 {errorHoja}
               </p>
             )}
 
-            {/* Acciones */}
-            {puedeEditar && sel.estado !== "anulada" && (
-              <div className="mt-4 space-y-2.5">
-                {!confirmandoAnular ? (
-                  <>
-                    {sel.estado === "pendiente" && (
-                      <button
-                        type="button"
-                        disabled={ocupado}
-                        onClick={manejarProcesar}
-                        className="flex h-12 w-full items-center justify-center gap-2 rounded-full border border-cyan-edge bg-cyan font-medium text-white disabled:opacity-60"
-                      >
-                        <CheckCircle2 size={18} />
-                        {ocupado ? "Procesando…" : "Procesar e ingresar a inventario"}
-                      </button>
-                    )}
+            {/* Acciones del menú "..." */}
+            <div className="mt-4 space-y-2.5">
+              {!confirmandoAnular ? (
+                <>
+                  <Link
+                    href={`/compras/${sel.id}/factura`}
+                    className="flex h-12 w-full items-center justify-center gap-2 rounded-full border border-cyan-edge bg-cyan font-medium text-white"
+                  >
+                    <FileText size={17} />
+                    Ver formato factura de compra
+                  </Link>
 
+                  <button
+                    type="button"
+                    onClick={() => descargarCsvCompra(sel)}
+                    className="flex h-11 w-full items-center justify-center gap-2 rounded-full border border-line-strong bg-card text-[13.5px] font-medium text-ink"
+                  >
+                    <Download size={16} />
+                    Exportar (Excel CSV)
+                  </button>
+
+                  {sel.estado === "pendiente" && puedeEditar && (
+                    <button
+                      type="button"
+                      disabled={ocupado}
+                      onClick={manejarProcesar}
+                      className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-soot text-[13.5px] font-medium text-white disabled:opacity-60"
+                    >
+                      <CheckCircle2 size={16} />
+                      {ocupado ? "Procesando…" : "Confirmar e ingresar a stock"}
+                    </button>
+                  )}
+
+                  {esAdmin && sel.estado !== "anulada" && (
+                    <Link
+                      href={`/compras/${sel.id}/editar`}
+                      className="flex h-11 w-full items-center justify-between rounded-full border border-line-strong bg-card px-4 text-[13.5px] font-medium text-ink"
+                    >
+                      <span className="flex items-center gap-2">
+                        <Pencil size={15} />
+                        Editar factura
+                      </span>
+                      <span className="rounded-full bg-soot px-2.5 py-0.5 text-[11px] text-white">
+                        Solo Admin
+                      </span>
+                    </Link>
+                  )}
+
+                  {puedeEditar && sel.estado !== "anulada" && (
                     <button
                       type="button"
                       disabled={ocupado}
@@ -568,54 +563,54 @@ export function ComprasLista({
                         setErrorHoja("");
                         setConfirmandoAnular(true);
                       }}
-                      className="flex h-11 w-full items-center justify-center gap-2 rounded-full border border-line bg-card text-ink disabled:opacity-60"
+                      className="flex h-11 w-full items-center justify-center gap-2 rounded-full border border-line bg-card text-[13.5px] text-warm hover:text-ink"
                     >
-                      <RotateCcw size={16} />
+                      <RotateCcw size={15} />
                       Anular compra
                     </button>
-                  </>
-                ) : (
-                  <div className="rounded-[10px] border border-line-strong bg-canvas p-3.5">
-                    <p className="text-[13px] text-ink">
-                      {sel.estado === "confirmada"
-                        ? "Al anular esta compra se revertirán automáticamente las entradas de stock en Inventario."
-                        : "¿Seguro que deseas anular esta compra pendiente?"}
-                    </p>
-                    <label
-                      htmlFor="motivo-anular-compra"
-                      className="mb-1 mt-2.5 block text-[12px] font-medium text-ink"
+                  )}
+                </>
+              ) : (
+                <div className="rounded-[10px] border border-line-strong bg-canvas p-3.5">
+                  <p className="text-[13px] text-ink">
+                    {sel.estado === "confirmada"
+                      ? "Al anular esta compra se revertirán automáticamente las entradas de stock en Inventario."
+                      : "¿Seguro que deseas anular esta compra pendiente?"}
+                  </p>
+                  <label
+                    htmlFor="motivo-anular-compra"
+                    className="mb-1 mt-2.5 block text-[12px] font-medium text-ink"
+                  >
+                    Motivo <span className="font-normal text-ash">opcional</span>
+                  </label>
+                  <input
+                    id="motivo-anular-compra"
+                    value={motivoAnular}
+                    onChange={(e) => setMotivoAnular(e.target.value)}
+                    placeholder="ej. Factura duplicada o error en precios"
+                    className="h-10 w-full rounded-md border border-line-strong bg-card px-3 text-[14px] text-ink outline-none focus:ring-2 focus:ring-cyan"
+                  />
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      disabled={ocupado}
+                      onClick={() => setConfirmandoAnular(false)}
+                      className="h-10 flex-1 rounded-full border border-line bg-card text-[13px] text-ink"
                     >
-                      Motivo <span className="font-normal text-ash">opcional</span>
-                    </label>
-                    <input
-                      id="motivo-anular-compra"
-                      value={motivoAnular}
-                      onChange={(e) => setMotivoAnular(e.target.value)}
-                      placeholder="ej. Factura duplicada o error en precios"
-                      className="h-10 w-full rounded-md border border-line-strong bg-card px-3 text-[14px] text-ink outline-none focus:ring-2 focus:ring-cyan"
-                    />
-                    <div className="mt-3 flex gap-2">
-                      <button
-                        type="button"
-                        disabled={ocupado}
-                        onClick={() => setConfirmandoAnular(false)}
-                        className="h-10 flex-1 rounded-full border border-line bg-card text-[13px] text-ink"
-                      >
-                        Cancelar
-                      </button>
-                      <button
-                        type="button"
-                        disabled={ocupado}
-                        onClick={manejarAnular}
-                        className="h-10 flex-[1.3] rounded-full bg-soot text-[13px] font-medium text-white disabled:opacity-60"
-                      >
-                        {ocupado ? "Anulando…" : "Sí, anular compra"}
-                      </button>
-                    </div>
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={ocupado}
+                      onClick={manejarAnular}
+                      className="h-10 flex-[1.3] rounded-full bg-soot text-[13px] font-medium text-white disabled:opacity-60"
+                    >
+                      {ocupado ? "Anulando…" : "Sí, anular compra"}
+                    </button>
                   </div>
-                )}
-              </div>
-            )}
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

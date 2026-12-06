@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { KeyRound, LogIn, Package, ShieldAlert, ShoppingBag, UserCog } from "lucide-react";
+import { Building2, KeyRound, LogIn, Package, ShieldAlert, ShoppingBag, UserCog } from "lucide-react";
 import { tiempoRelativo } from "@/lib/tiempo";
 
 export type Evento = {
@@ -20,6 +20,7 @@ const FILTROS = [
   { clave: "todo", nombre: "Todo" },
   { clave: "compras", nombre: "Compras" },
   { clave: "inventario", nombre: "Inventario" },
+  { clave: "contactos", nombre: "Contactos" },
   { clave: "usuarios", nombre: "Usuarios" },
   { clave: "accesos", nombre: "Accesos" },
   { clave: "seguridad", nombre: "Seguridad" },
@@ -55,7 +56,12 @@ function frase(e: Evento) {
     "inventario.almacen_creado": `${e.actor} creó el almacén ${e.objetivo}`,
     "compras.creada": `${e.actor} guardó la compra ${e.objetivo} como pendiente`,
     "compras.procesada": `${e.actor} procesó la compra ${e.objetivo}`,
+    "compras.editada": `${e.actor} editó la compra ${e.objetivo}`,
     "compras.anulada": `${e.actor} anuló la compra ${e.objetivo}`,
+    "contactos.proveedor_creado": `${e.actor} creó al proveedor ${e.objetivo}`,
+    "contactos.proveedor_editado": `${e.actor} editó al proveedor ${e.objetivo}`,
+    "contactos.cliente_creado": `${e.actor} creó al cliente ${e.objetivo}`,
+    "contactos.cliente_editado": `${e.actor} editó al cliente ${e.objetivo}`,
   };
   return textos[e.accion] ?? e.accion;
 }
@@ -65,15 +71,17 @@ function Icono({ e }: { e: Evento }) {
   const Comp =
     e.categoria === "compras"
       ? ShoppingBag
-      : e.categoria === "inventario"
-        ? Package
-        : e.categoria === "usuarios"
-          ? UserCog
-          : e.accion.startsWith("clave")
-            ? KeyRound
-            : alerta
-              ? ShieldAlert
-              : LogIn;
+      : e.categoria === "contactos"
+        ? Building2
+        : e.categoria === "inventario"
+          ? Package
+          : e.categoria === "usuarios"
+            ? UserCog
+            : e.accion.startsWith("clave")
+              ? KeyRound
+              : alerta
+                ? ShieldAlert
+                : LogIn;
   return (
     <span
       className={`grid size-[30px] shrink-0 place-items-center rounded-full border ${
