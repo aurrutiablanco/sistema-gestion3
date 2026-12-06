@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { KeyRound, LogIn, Package, ShieldAlert, UserCog } from "lucide-react";
+import { KeyRound, LogIn, Package, ShieldAlert, ShoppingBag, UserCog } from "lucide-react";
 import { tiempoRelativo } from "@/lib/tiempo";
 
 export type Evento = {
@@ -18,6 +18,7 @@ export type Evento = {
 
 const FILTROS = [
   { clave: "todo", nombre: "Todo" },
+  { clave: "compras", nombre: "Compras" },
   { clave: "inventario", nombre: "Inventario" },
   { clave: "usuarios", nombre: "Usuarios" },
   { clave: "accesos", nombre: "Accesos" },
@@ -52,6 +53,9 @@ function frase(e: Evento) {
     "inventario.producto_desactivado": `${e.actor} desactivó el producto ${e.objetivo}`,
     "inventario.categoria_creada": `${e.actor} creó la categoría ${e.objetivo}`,
     "inventario.almacen_creado": `${e.actor} creó el almacén ${e.objetivo}`,
+    "compras.creada": `${e.actor} guardó la compra ${e.objetivo} como pendiente`,
+    "compras.procesada": `${e.actor} procesó la compra ${e.objetivo}`,
+    "compras.anulada": `${e.actor} anuló la compra ${e.objetivo}`,
   };
   return textos[e.accion] ?? e.accion;
 }
@@ -59,15 +63,17 @@ function frase(e: Evento) {
 function Icono({ e }: { e: Evento }) {
   const alerta = e.accion === "sesion.fallida" || e.accion === "sesion.desactivado" || e.categoria === "seguridad";
   const Comp =
-    e.categoria === "inventario"
-      ? Package
-      : e.categoria === "usuarios"
-        ? UserCog
-        : e.accion.startsWith("clave")
-          ? KeyRound
-          : alerta
-            ? ShieldAlert
-            : LogIn;
+    e.categoria === "compras"
+      ? ShoppingBag
+      : e.categoria === "inventario"
+        ? Package
+        : e.categoria === "usuarios"
+          ? UserCog
+          : e.accion.startsWith("clave")
+            ? KeyRound
+            : alerta
+              ? ShieldAlert
+              : LogIn;
   return (
     <span
       className={`grid size-[30px] shrink-0 place-items-center rounded-full border ${

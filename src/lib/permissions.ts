@@ -6,6 +6,7 @@ export const statement = {
   ...defaultStatements, // permisos de gestión de usuarios y sesiones
   // inventario: "costos" = ver el costo de compra y el valor del inventario
   inventario: ["ver", "editar", "costos"],
+  compras: ["ver", "editar"],
   despachos: ["ver", "editar"],
   facturacion: ["ver", "editar"],
   clientes: ["ver", "editar"],
@@ -20,6 +21,7 @@ export const ac = createAccessControl(statement);
 export const administrador = ac.newRole({
   ...adminAc.statements,
   inventario: ["ver", "editar", "costos"],
+  compras: ["ver", "editar"],
   despachos: ["ver", "editar"],
   facturacion: ["ver", "editar"],
   clientes: ["ver", "editar"],
@@ -31,6 +33,7 @@ export const administrador = ac.newRole({
 // Gerente: todos los módulos, sin gestión de usuarios
 export const gerente = ac.newRole({
   inventario: ["ver", "editar", "costos"],
+  compras: ["ver", "editar"],
   despachos: ["ver", "editar"],
   facturacion: ["ver", "editar"],
   clientes: ["ver", "editar"],
@@ -39,8 +42,9 @@ export const gerente = ac.newRole({
   cxp: ["ver", "editar"],
 });
 
-// Contador: facturación, cuentas, clientes y proveedores
+// Contador: compras, facturación, cuentas, clientes y proveedores
 export const contador = ac.newRole({
+  compras: ["ver", "editar"],
   facturacion: ["ver", "editar"],
   cxc: ["ver", "editar"],
   cxp: ["ver", "editar"],

@@ -1,0 +1,99 @@
+import { Suspense } from "react";
+import { redirect } from "next/navigation";
+import { asc, desc } from "drizzle-orm";
+import { db } from "@/db";
+import { almacen, compra, compraItem } from "@/db/schema";
+import { getSession, puede } from "@/lib/session";
+import { ahoraMs } from "@/lib/tiempo";
+import { ROLE_LABELS } from "@/lib/permissions";
+import { AccesoRestringido } from "@/components/acceso-restringido";
+import { ComprasLista, type CompraFila } from "@/components/compras-lista";
+
+export default function ComprasPage() {
+  return (
+    <Suspense fallback={<p>Cargando compras…</p>}>
+      <Contenido />
+    </Suspense>
+  );
+}
+
+const fmtFecha = new Intl.DateTimeFormat("es-VE", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+});
+
+async function Contenido() {
+  const session = await getSession();
+  if (!session) redirect("/login");
+
+  const { role } = session.user;
+  if (!puede(role, "compras", "ver")) {
+    return <AccesoRestringido rol={ROLE_LABELS[role ?? ""] ?? role ?? ""} />;
+  }
+
+  const puedeEditar = puede(role, "compras", "editar");
+  const ahora = ahoraMs();
+
+  const [comprasDb, itemsDb, almacenesDb] = await Promise.all([
+    db
+      .select()
+      .from(compra)
+      .orderBy(desc(compra.fecha), desc(compra.creadoEn))
+      .limit(200),
+    db
+      .select()
+      .from(compraItem)
+      .orderBy(asc(compraItem.renglon)),
+    db.select().from(almacen),
+  ]);
+
+  const almPorId = new Map(almacenesDb.map((a) => [a.id, a.nombre]));
+  const itemsPorCompra = new Map<string, CompraFila["items"]>();
+
+  for (const it of itemsDb) {
+    const lista = itemsPorCompra.get(it.compraId) ?? [];
+    lista.push({
+      id: it.id,
+      renglon: it.renglon,
+      productoCodigo: it.productoCodigo,
+      productoNombre: it.productoNombre,
+      medida: it.medida,
+      almacenNombre: almPorId.get(it.almacenId) ?? "Principal",
+      cantidad: it.cantidad,
+      cantidadIngresada: it.cantidadIngresada,
+      enEmpaques: it.enEmpaques,
+      empaqueNombre: it.empaqueNombre,
+      costoUnitario: it.costoUnitario,
+      descuentoPct: it.descuentoPct,
+      ivaPct: it.ivaPct,
+      neto: it.neto,
+      ivaMonto: it.ivaMonto,
+    });
+    itemsPorCompra.set(it.compraId, lista);
+  }
+
+  const filas: CompraFila[] = comprasDb.map((c) => ({
+    id: c.id,
+    numero: c.numero,
+    fechaTexto: fmtFecha.format(c.fecha),
+    fechaEntregaTexto: c.fechaEntrega ? fmtFecha.format(c.fechaEntrega) : null,
+    creadoMs: c.creadoEn.getTime(),
+    condicionPago: c.condicionPago,
+    estado: c.estado,
+    proveedorRif: c.proveedorRif,
+    proveedorNombre: c.proveedorNombre,
+    almacenNombre: almPorId.get(c.almacenId) ?? "Principal",
+    descripcion: c.descripcion,
+    subtotal: c.subtotal,
+    descuentoPct: c.descuentoPct,
+    descuentoMonto: c.descuentoMonto,
+    recargoMonto: c.recargoMonto,
+    ivaMonto: c.ivaMonto,
+    total: c.total,
+    usuarioNombre: c.usuarioNombre,
+    items: itemsPorCompra.get(c.id) ?? [],
+  }));
+
+  return <ComprasLista compras={filas} puedeEditar={puedeEditar} ahora={ahora} />;
+}

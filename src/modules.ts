@@ -1,5 +1,6 @@
 import {
   Package,
+  ShoppingBag,
   Truck,
   ReceiptText,
   Users,
@@ -24,6 +25,7 @@ export type Modulo = {
 
 export const MODULOS: Modulo[] = [
   { key: "inventario", nombre: "Inventario", seccion: "Operaciones", href: "/inventario", icono: Package, permiso: ["inventario", "ver"], disponible: true },
+  { key: "compras", nombre: "Compras", seccion: "Operaciones", href: "/compras", icono: ShoppingBag, permiso: ["compras", "ver"], disponible: true },
   { key: "despachos", nombre: "Despachos", seccion: "Operaciones", href: "/despachos", icono: Truck, permiso: ["despachos", "ver"], disponible: false },
   { key: "facturacion", nombre: "Facturación", seccion: "Operaciones", href: "/facturacion", icono: ReceiptText, permiso: ["facturacion", "ver"], disponible: false },
   { key: "clientes", nombre: "Clientes", seccion: "Contactos", href: "/clientes", icono: Users, permiso: ["clientes", "ver"], disponible: false },
