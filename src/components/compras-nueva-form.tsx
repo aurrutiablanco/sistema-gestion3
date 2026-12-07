@@ -295,6 +295,7 @@ export function ComprasNuevaForm({
   const [montoPagadoTexto, setMontoPagadoTexto] = useState(
     edicion && edicion.montoPagado > 0 ? numATexto(deDinero(edicion.montoPagado), 2) : ""
   );
+  const [equivalenteUsdTexto, setEquivalenteUsdTexto] = useState("");
   const [observacionFinal, setObservacionFinal] = useState(
     edicion?.observacionFinal ?? ""
   );
@@ -325,24 +326,46 @@ export function ComprasNuevaForm({
     return { subtotal, descuentoMonto, recargoMonto, ivaMonto, total, montoBs };
   }, [renglones, descGlobalPct, recargoMonto, tasaCambio]);
 
+  // Cuando el estado es "pagado", sincroniza automáticamente el monto total en vivo
+  const montoPagadoMostrado = useMemo(() => {
+    if (estadoPago === "pendiente") return "0,00";
+    if (estadoPago === "pagado") {
+      if (monedaPago === "EUR" && montoPagadoTexto.trim()) return montoPagadoTexto;
+      const def =
+        monedaPago === "VES" && resumenTotales.montoBs > 0
+          ? deDinero(resumenTotales.montoBs)
+          : deDinero(resumenTotales.total);
+      return def > 0 ? numATexto(def, 2) : "";
+    }
+    return montoPagadoTexto;
+  }, [estadoPago, monedaPago, montoPagadoTexto, resumenTotales.total, resumenTotales.montoBs]);
+
   const resumenPago = useMemo(() => {
     if (estadoPago === "pendiente") {
       return { pagadoUsd: 0, saldoUsd: resumenTotales.total };
     }
-    const rawNum = leerNumero(montoPagadoTexto);
-    if (estadoPago === "pagado" && rawNum == null) {
+    if (estadoPago === "pagado") {
       return { pagadoUsd: resumenTotales.total, saldoUsd: 0 };
     }
+    const rawNum = leerNumero(montoPagadoTexto);
     const pagadoInt = aDinero(Math.max(0, rawNum ?? 0));
-    const pagadoUsd =
-      monedaPago === "VES"
-        ? tasaCambio > 0
-          ? bsAUsd(pagadoInt, tasaCambio)
-          : 0
-        : pagadoInt;
+    let pagadoUsd = pagadoInt;
+    if (monedaPago === "VES") {
+      pagadoUsd = tasaCambio > 0 ? bsAUsd(pagadoInt, tasaCambio) : 0;
+    } else if (monedaPago === "EUR" && equivalenteUsdTexto.trim()) {
+      const eqNum = leerNumero(equivalenteUsdTexto);
+      pagadoUsd = eqNum != null && eqNum >= 0 ? aDinero(eqNum) : pagadoInt;
+    }
     const saldoUsd = Math.max(0, resumenTotales.total - pagadoUsd);
     return { pagadoUsd, saldoUsd };
-  }, [estadoPago, montoPagadoTexto, monedaPago, tasaCambio, resumenTotales.total]);
+  }, [
+    estadoPago,
+    montoPagadoTexto,
+    equivalenteUsdTexto,
+    monedaPago,
+    tasaCambio,
+    resumenTotales.total,
+  ]);
 
   const previewCaptura = useMemo(() => {
     if (!capProd) return null;
@@ -640,7 +663,16 @@ export function ComprasNuevaForm({
       tasaCambioTexto: tasaCambioTexto.trim() || null,
       monedaPago,
       estadoPago,
-      montoPagadoTexto: estadoPago === "pendiente" ? "0" : montoPagadoTexto.trim() || null,
+      montoPagadoTexto:
+        estadoPago === "pendiente"
+          ? "0"
+          : estadoPago === "pagado"
+            ? montoPagadoMostrado || null
+            : montoPagadoTexto.trim() || null,
+      equivalenteUsdTexto:
+        monedaPago === "EUR" && estadoPago === "abonado" && equivalenteUsdTexto.trim()
+          ? equivalenteUsdTexto.trim()
+          : null,
       observacionFinal: observacionFinal.trim() || null,
       procesar,
       items: renglones.map((r) => ({
@@ -1624,8 +1656,8 @@ export function ComprasNuevaForm({
                 <input
                   id="in-monto-pagado"
                   inputMode="decimal"
-                  disabled={estadoPago === "pendiente"}
-                  value={montoPagadoTexto}
+                  disabled={estadoPago === "pendiente" || (estadoPago === "pagado" && monedaPago !== "EUR")}
+                  value={montoPagadoMostrado}
                   onChange={(e) => setMontoPagadoTexto(e.target.value)}
                   placeholder="0,00"
                   className={campo}
@@ -1647,6 +1679,22 @@ export function ComprasNuevaForm({
               </div>
             </div>
           </div>
+
+          {monedaPago === "EUR" && estadoPago === "abonado" && (
+            <div className="mt-2.5">
+              <label htmlFor="in-eur-usd" className="mb-1 block text-[11.5px] text-warm">
+                Equivalente abonado en USD ($) <span className="text-ash">(opcional, para cuadrar saldo CxP)</span>
+              </label>
+              <input
+                id="in-eur-usd"
+                inputMode="decimal"
+                value={equivalenteUsdTexto}
+                onChange={(e) => setEquivalenteUsdTexto(e.target.value)}
+                placeholder="Ej. 162,00 (si el euro equivale a $1,08)"
+                className={campoCompacto}
+              />
+            </div>
+          )}
 
           <div className="mt-3">
             <label htmlFor="in-obs-final" className="mb-1 block text-[11.5px] text-warm">

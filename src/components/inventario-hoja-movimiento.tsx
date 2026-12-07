@@ -78,16 +78,7 @@ function fechaLocalInput() {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-export function HojaMovimiento({
-  abierto,
-  onCerrar,
-  onListo,
-  productos,
-  almacenes,
-  puedeCostos,
-  productoInicialId,
-  tipoInicial = "entrada",
-}: {
+type HojaMovimientoProps = {
   abierto: boolean;
   onCerrar: () => void;
   onListo: (msg: string) => void;
@@ -96,14 +87,52 @@ export function HojaMovimiento({
   puedeCostos: boolean;
   productoInicialId?: string;
   tipoInicial?: Tipo;
-}) {
+};
+
+export function HojaMovimiento(props: HojaMovimientoProps) {
+  if (!props.abierto) return null;
+  return (
+    <HojaMovimientoInterna
+      key={`${props.productoInicialId ?? ""}-${props.tipoInicial ?? "entrada"}`}
+      {...props}
+    />
+  );
+}
+
+function HojaMovimientoInterna({
+  abierto,
+  onCerrar,
+  onListo,
+  productos,
+  almacenes,
+  puedeCostos,
+  productoInicialId,
+  tipoInicial = "entrada",
+}: HojaMovimientoProps) {
   const router = useRouter();
   const almacenesActivos = useMemo(() => almacenes.filter((a) => a.activo), [almacenes]);
   const almacenDefecto = almacenesActivos[0]?.id ?? "principal";
+  const productoInicial = productoInicialId || productos[0]?.id || "";
+  const prodInitObj = productos.find((p) => p.id === productoInicial);
+
+  const valorPorDefecto = () => {
+    if (tipoInicial === "salida" && prodInitObj && prodInitObj.precioVenta > 0) {
+      return String(deDinero(prodInitObj.precioVenta)).replace(".", ",");
+    }
+    if (
+      tipoInicial === "entrada" &&
+      puedeCostos &&
+      prodInitObj?.costoPromedio &&
+      prodInitObj.costoPromedio > 0
+    ) {
+      return String(deDinero(prodInitObj.costoPromedio)).replace(".", ",");
+    }
+    return "";
+  };
 
   const [tipo, setTipo] = useState<Tipo>(tipoInicial);
   const [motivo, setMotivo] = useState<Motivo>(MOTIVOS_POR_TIPO[tipoInicial][0].clave);
-  const [productoId, setProductoId] = useState(productoInicialId || productos[0]?.id || "");
+  const [productoId, setProductoId] = useState(productoInicial);
   const [almacenId, setAlmacenId] = useState(almacenDefecto);
   const [almacenDestinoId, setAlmacenDestinoId] = useState(
     almacenesActivos.find((a) => a.id !== almacenDefecto)?.id ?? ""
@@ -111,7 +140,7 @@ export function HojaMovimiento({
   const [fechaTexto, setFechaTexto] = useState(fechaLocalInput);
   const [cantidadTexto, setCantidadTexto] = useState("");
   const [enEmpaques, setEnEmpaques] = useState(false);
-  const [valorTexto, setValorTexto] = useState("");
+  const [valorTexto, setValorTexto] = useState(valorPorDefecto);
   const [valorEsPorEmpaque, setValorEsPorEmpaque] = useState(false);
   const [nota, setNota] = useState("");
   const [error, setError] = useState("");
@@ -123,38 +152,11 @@ export function HojaMovimiento({
   );
 
   useEffect(() => {
-    if (!abierto) return;
     document.body.style.overflow = "hidden";
     return () => {
       document.body.style.overflow = "";
     };
-  }, [abierto]);
-
-  // Reinicia valores cada vez que se abre la hoja
-  useEffect(() => {
-    if (!abierto) return;
-    const t = tipoInicial;
-    const pId = productoInicialId || productos[0]?.id || "";
-    const pSel = productos.find((p) => p.id === pId);
-    setTipo(t);
-    setMotivo(MOTIVOS_POR_TIPO[t][0].clave);
-    setProductoId(pId);
-    setAlmacenId(almacenDefecto);
-    setAlmacenDestinoId(almacenesActivos.find((a) => a.id !== almacenDefecto)?.id ?? "");
-    setFechaTexto(fechaLocalInput());
-    setCantidadTexto("");
-    setEnEmpaques(false);
-    setValorEsPorEmpaque(false);
-    if (t === "salida" && pSel && pSel.precioVenta > 0) {
-      setValorTexto(String(deDinero(pSel.precioVenta)).replace(".", ","));
-    } else if (t === "entrada" && puedeCostos && pSel?.costoPromedio && pSel.costoPromedio > 0) {
-      setValorTexto(String(deDinero(pSel.costoPromedio)).replace(".", ","));
-    } else {
-      setValorTexto("");
-    }
-    setNota("");
-    setError("");
-  }, [abierto, tipoInicial, productoInicialId, productos, almacenDefecto, almacenesActivos, puedeCostos]);
+  }, []);
 
   function cambiarTipo(nuevo: Tipo) {
     setTipo(nuevo);
@@ -269,11 +271,11 @@ export function HojaMovimiento({
         role="dialog"
         aria-label="Registrar movimiento"
         inert={!abierto}
-        className={`fixed inset-x-0 bottom-0 z-50 mx-auto max-h-[92dvh] max-w-md overflow-y-auto rounded-t-2xl border-t border-line bg-card px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-2 transition-transform duration-300 ${
-          abierto ? "translate-y-0" : "translate-y-full"
+        className={`fixed inset-x-0 bottom-0 z-50 mx-auto max-h-[92dvh] max-w-md overflow-y-auto rounded-t-2xl border-t border-line bg-card px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-2 transition-all duration-300 lg:inset-y-10 lg:h-fit lg:max-h-[86dvh] lg:max-w-lg lg:rounded-2xl lg:border lg:pt-4 lg:shadow-float ${
+          abierto ? "translate-y-0 opacity-100" : "translate-y-full lg:opacity-0"
         }`}
       >
-        <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-line-strong" />
+        <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-line-strong lg:hidden" />
         <div className="flex items-center justify-between">
           <h2 className="font-display text-[22px] tracking-[-0.025em] text-ink">
             Registrar <span className="rounded bg-wash px-1.5 text-cyan-edge">movimiento</span>

@@ -93,6 +93,7 @@ export function InventarioCatalogos({
         </p>
       )}
 
+      <div className="space-y-6 lg:grid lg:grid-cols-2 lg:items-start lg:gap-6 lg:space-y-0">
       {/* Categorías */}
       <section>
         <h2 className="font-display text-[20px] tracking-[-0.02em] text-ink">
@@ -209,6 +210,7 @@ export function InventarioCatalogos({
           ))}
         </ul>
       </section>
+      </div>
     </div>
   );
 }

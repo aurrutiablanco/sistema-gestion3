@@ -25,6 +25,7 @@ const fmtFecha = new Intl.DateTimeFormat("es-VE", {
   day: "2-digit",
   month: "2-digit",
   year: "numeric",
+  timeZone: "America/Caracas",
 });
 
 const fmtFechaHora = new Intl.DateTimeFormat("es-VE", {
@@ -33,6 +34,7 @@ const fmtFechaHora = new Intl.DateTimeFormat("es-VE", {
   year: "numeric",
   hour: "2-digit",
   minute: "2-digit",
+  timeZone: "America/Caracas",
 });
 
 async function Contenido({ params }: { params: Promise<{ id: string }> }) {

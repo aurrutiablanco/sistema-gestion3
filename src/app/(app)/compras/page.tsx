@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
-import { asc, desc } from "drizzle-orm";
+import { asc, desc, inArray } from "drizzle-orm";
 import { db } from "@/db";
 import { almacen, compra, compraItem } from "@/db/schema";
 import { getSession, puede } from "@/lib/session";
@@ -21,6 +21,7 @@ const fmtFecha = new Intl.DateTimeFormat("es-VE", {
   day: "2-digit",
   month: "2-digit",
   year: "numeric",
+  timeZone: "America/Caracas",
 });
 
 const fmtFechaHora = new Intl.DateTimeFormat("es-VE", {
@@ -29,6 +30,7 @@ const fmtFechaHora = new Intl.DateTimeFormat("es-VE", {
   year: "numeric",
   hour: "2-digit",
   minute: "2-digit",
+  timeZone: "America/Caracas",
 });
 
 async function Contenido() {
@@ -44,15 +46,24 @@ async function Contenido() {
   const esAdmin = role === "administrador";
   const ahora = ahoraMs();
 
-  const [comprasDb, itemsDb, almacenesDb] = await Promise.all([
+  const [comprasDb, almacenesDb] = await Promise.all([
     db
       .select()
       .from(compra)
       .orderBy(desc(compra.fecha), desc(compra.creadoEn))
       .limit(200),
-    db.select().from(compraItem).orderBy(asc(compraItem.renglon)),
     db.select().from(almacen),
   ]);
+
+  const compraIds = comprasDb.map((c) => c.id);
+  const itemsDb =
+    compraIds.length > 0
+      ? await db
+          .select()
+          .from(compraItem)
+          .where(inArray(compraItem.compraId, compraIds))
+          .orderBy(asc(compraItem.renglon))
+      : [];
 
   const almPorId = new Map(almacenesDb.map((a) => [a.id, a.nombre]));
   const itemsPorCompra = new Map<string, CompraFila["items"]>();

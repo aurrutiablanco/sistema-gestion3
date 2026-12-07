@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, gte, sql } from "drizzle-orm";
 import { ChevronRight, Lock } from "lucide-react";
 import { db } from "@/db";
 import { bitacora, compra, existencia, producto } from "@/db/schema";
@@ -35,7 +35,11 @@ async function Inicio() {
 
   const ahora = ahoraMs();
   const hoyDate = new Date(ahora);
-  const inicioMes = new Date(hoyDate.getFullYear(), hoyDate.getMonth(), 1);
+  // Inicio de mes exacto en hora de Venezuela (UTC-4, sin horario de verano)
+  const ahoraVe = new Date(ahora - 4 * 60 * 60 * 1000);
+  const inicioMes = new Date(
+    Date.UTC(ahoraVe.getUTCFullYear(), ahoraVe.getUTCMonth(), 1, 4, 0, 0)
+  );
   const fecha = new Intl.DateTimeFormat("es-VE", {
     weekday: "long",
     day: "numeric",
@@ -43,18 +47,33 @@ async function Inicio() {
     timeZone: "America/Caracas",
   }).format(hoyDate);
 
-  const [productosDb, existenciasDb, comprasDb, eventosDb] = await Promise.all([
-    veInventario
-      ? db.select().from(producto).where(eq(producto.activo, true))
-      : Promise.resolve([]),
-    veInventario ? db.select().from(existencia) : Promise.resolve([]),
-    veCompras
-      ? db.select().from(compra).orderBy(desc(compra.fecha)).limit(200)
-      : Promise.resolve([]),
-    veBitacora
-      ? db.select().from(bitacora).orderBy(desc(bitacora.fecha)).limit(6)
-      : Promise.resolve([]),
-  ]);
+  const [productosDb, existenciasDb, comprasMesAgg, porPagarAgg, eventosDb] =
+    await Promise.all([
+      veInventario
+        ? db.select().from(producto).where(eq(producto.activo, true))
+        : Promise.resolve([]),
+      veInventario ? db.select().from(existencia) : Promise.resolve([]),
+      veCompras
+        ? db
+            .select({
+              totalUsd: sql<number>`coalesce(sum(${compra.total}), 0)`,
+              totalBs: sql<number>`coalesce(sum(${compra.montoBs}), 0)`,
+            })
+            .from(compra)
+            .where(and(eq(compra.estado, "confirmada"), gte(compra.fecha, inicioMes)))
+        : Promise.resolve([{ totalUsd: 0, totalBs: 0 }]),
+      veCompras
+        ? db
+            .select({
+              saldo: sql<number>`coalesce(sum(${compra.saldoPendienteUsd}), 0)`,
+            })
+            .from(compra)
+            .where(eq(compra.estado, "confirmada"))
+        : Promise.resolve([{ saldo: 0 }]),
+      veBitacora
+        ? db.select().from(bitacora).orderBy(desc(bitacora.fecha)).limit(6)
+        : Promise.resolve([]),
+    ]);
 
   // KPIs Inventario
   const stockPorProd = new Map<string, number>();
@@ -69,19 +88,10 @@ async function Inicio() {
     }
   }
 
-  // KPIs Compras
-  let comprasMesUsd = 0;
-  let comprasMesBs = 0;
-  let porPagarUsd = 0;
-  for (const c of comprasDb) {
-    if (c.estado === "confirmada") {
-      if (c.fecha >= inicioMes) {
-        comprasMesUsd += c.total;
-        comprasMesBs += c.montoBs;
-      }
-      porPagarUsd += c.saldoPendienteUsd;
-    }
-  }
+  // KPIs Compras (agregación directa SQL en Turso, sin límite de filas)
+  const comprasMesUsd = Number(comprasMesAgg[0]?.totalUsd ?? 0);
+  const comprasMesBs = Number(comprasMesAgg[0]?.totalBs ?? 0);
+  const porPagarUsd = Number(porPagarAgg[0]?.saldo ?? 0);
 
   const hayKpis = veInventario || veCompras;
 

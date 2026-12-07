@@ -13,6 +13,7 @@ type Props = {
   rol: string;
   iniciales: string;
   permitidos: string[];
+  puedeCrearCompra: boolean;
   children: React.ReactNode;
 };
 
@@ -28,7 +29,15 @@ function circulo(activo: boolean) {
   }`;
 }
 
-export function AppShell({ nombre, usuario, rol, iniciales, permitidos, children }: Props) {
+export function AppShell({
+  nombre,
+  usuario,
+  rol,
+  iniciales,
+  permitidos,
+  puedeCrearCompra,
+  children,
+}: Props) {
   const [abierto, setAbierto] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
@@ -52,7 +61,6 @@ export function AppShell({ nombre, usuario, rol, iniciales, permitidos, children
   const actual = MODULOS.find((m) => pathname.startsWith(m.href));
   const titulo =
     pathname === "/" ? "Inicio" : pathname === "/perfil" ? "Mi perfil" : actual?.nombre ?? "";
-  const puedeCompras = permitidos.includes("compras");
 
   async function salir() {
     await authClient.signOut();
@@ -187,7 +195,7 @@ export function AppShell({ nombre, usuario, rol, iniciales, permitidos, children
         <header className="sticky top-0 z-20 hidden h-16 items-center justify-between border-b border-line bg-canvas/95 px-8 backdrop-blur lg:flex print:hidden">
           <h1 className="font-display text-2xl tracking-[-0.02em] text-ink">{titulo}</h1>
           <div className="flex items-center gap-3">
-            {puedeCompras && pathname !== "/compras/nueva" && (
+            {puedeCrearCompra && pathname !== "/compras/nueva" && (
               <Link
                 href="/compras/nueva"
                 className="inline-flex h-9 items-center gap-1.5 rounded-full border border-cyan-edge bg-cyan px-4 text-[13px] font-medium text-white shadow-card transition-opacity hover:opacity-95"

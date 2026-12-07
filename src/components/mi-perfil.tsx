@@ -37,7 +37,7 @@ export function MiPerfil({ nombre, usuario, rol, iniciales, ultimoAcceso, modulo
   }
 
   return (
-    <div className="flex flex-col gap-4">
+    <div className="flex flex-col gap-4 lg:max-w-2xl">
       {aviso && (
         <p role="status" className="rounded-md border border-line bg-card px-3 py-2.5 text-[13px] text-ink">
           {aviso}
@@ -51,7 +51,7 @@ export function MiPerfil({ nombre, usuario, rol, iniciales, ultimoAcceso, modulo
         </div>
         <div className="min-w-0">
           <p className="truncate font-display text-2xl leading-tight tracking-[-0.02em] text-ink">{nombre}</p>
-          <p className="truncatetext-[13px]">@{usuario}</p>
+          <p className="truncate text-[13px]">@{usuario}</p>
           <span className="mt-1 inline-block rounded-full border border-line bg-card px-2.5 text-[11px] leading-[1.8] text-ink">
             {rol}
           </span>

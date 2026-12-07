@@ -100,7 +100,8 @@ export function InventarioProductos({
       }
       if (filtro === "activos" && !p.activo) return false;
       if (filtro === "inactivos" && p.activo) return false;
-      if (filtro === "bajo" && (!p.activo || p.stockMinimo <= 0 || stockDe(p) > p.stockMinimo)) {
+      const stockActual = filtroAlm ? (p.stockPorAlmacen[filtroAlm] ?? 0) : p.stockTotal;
+      if (filtro === "bajo" && (!p.activo || p.stockMinimo <= 0 || stockActual > p.stockMinimo)) {
         return false;
       }
       if (filtroCat && p.categoriaId !== filtroCat) return false;
@@ -115,7 +116,7 @@ export function InventarioProductos({
     for (const p of productos) {
       if (!p.activo) continue;
       activos++;
-      const s = stockDe(p);
+      const s = filtroAlm ? (p.stockPorAlmacen[filtroAlm] ?? 0) : p.stockTotal;
       if (p.stockMinimo > 0 && s <= p.stockMinimo) bajos++;
       if (puedeCostos && p.costoPromedio && s > 0) {
         valorTotal += Math.round((s * p.costoPromedio) / 1000);
@@ -660,11 +661,13 @@ function Hoja({
         role="dialog"
         aria-label={`${titulo} ${resaltado}`}
         inert={!abierto}
-        className={`fixed inset-x-0 bottom-0 z-50 mx-auto max-h-[92dvh] max-w-md overflow-y-auto rounded-t-2xl border-t border-line bg-card px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-2 transition-transform duration-300 ${
-          abierto ? "translate-y-0" : "translate-y-full"
+        className={`fixed inset-x-0 bottom-0 z-50 mx-auto max-h-[92dvh] max-w-md overflow-y-auto rounded-t-2xl border-t border-line bg-card px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-2 transition-all duration-300 lg:inset-y-10 lg:h-fit lg:max-h-[86dvh] lg:max-w-lg lg:rounded-2xl lg:border lg:pt-4 lg:shadow-float ${
+          abierto
+            ? "translate-y-0 opacity-100"
+            : "pointer-events-none translate-y-full lg:translate-y-4 lg:opacity-0"
         }`}
       >
-        <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-line-strong" />
+        <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-line-strong lg:hidden" />
         <div className="flex items-center justify-between">
           <h2 className="font-display text-[22px] tracking-[-0.025em] text-ink">
             {titulo} <span className="rounded bg-wash px-1.5 text-cyan-edge">{resaltado}</span>

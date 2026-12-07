@@ -313,12 +313,14 @@ export function ClientesLista({
         role="dialog"
         aria-label={editando ? "Editar cliente" : "Nuevo cliente"}
         inert={!abierto}
-        className={`fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[88dvh] max-w-md flex-col rounded-t-2xl border-t border-line bg-card transition-transform duration-300 ${
-          abierto ? "translate-y-0" : "translate-y-full"
+        className={`fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[88dvh] max-w-md flex-col rounded-t-2xl border-t border-line bg-card transition-all duration-300 lg:inset-y-10 lg:h-fit lg:max-h-[86dvh] lg:max-w-lg lg:rounded-2xl lg:border lg:shadow-float ${
+          abierto
+            ? "translate-y-0 opacity-100"
+            : "pointer-events-none translate-y-full lg:translate-y-4 lg:opacity-0"
         }`}
       >
-        <div className="px-5 pb-2 pt-2">
-          <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-line-strong" />
+        <div className="px-5 pb-2 pt-2 lg:pt-4">
+          <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-line-strong lg:hidden" />
           <div className="flex items-center justify-between">
             <h2 className="font-display text-[21px] tracking-[-0.02em] text-ink">
               {editando ? "Editar" : "Nuevo"}{" "}

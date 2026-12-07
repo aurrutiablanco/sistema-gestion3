@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { AppShell } from "@/components/app-shell";
-import { getSession, iniciales, modulosPermitidos } from "@/lib/session";
+import { getSession, iniciales, modulosPermitidos, puede } from "@/lib/session";
 import { ROLE_LABELS } from "@/lib/permissions";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
@@ -28,6 +28,7 @@ async function Shell({ children }: { children: React.ReactNode }) {
       rol={rol}
       iniciales={iniciales(user.name)}
       permitidos={modulosPermitidos(user.role)}
+      puedeCrearCompra={puede(user.role, "compras", "editar")}
     >
       {children}
     </AppShell>

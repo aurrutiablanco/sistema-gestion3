@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
-import { and, asc, eq, inArray, ne } from "drizzle-orm";
+import { and, asc, count, eq, inArray, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "@/db";
 import { almacen, compra, compraItem, movimiento, producto, proveedor } from "@/db/schema";
@@ -188,6 +188,7 @@ const esquemaCompra = z.object({
   monedaPago: z.enum(["USD", "VES", "EUR", "USDT"]).default("USD"),
   estadoPago: z.enum(["pagado", "abonado", "pendiente"]).default("pagado"),
   montoPagadoTexto: z.string().trim().optional().nullable(),
+  equivalenteUsdTexto: z.string().trim().optional().nullable(), // opcional cuando monedaPago = EUR
   observacionFinal: z.string().trim().max(400).optional().nullable(),
   procesar: z.boolean().default(true),
   items: z.array(esquemaItem).min(1, "Agrega al menos un producto a la compra."),
@@ -422,6 +423,12 @@ async function validarYCalcularCompra(datos: DatosCompra) {
           };
         }
         montoPagadoUsd = bsAUsd(montoPagado, tasaCambio);
+      } else if (monedaPago === "EUR" && d.equivalenteUsdTexto?.trim()) {
+        const eqNum = leerNumero(d.equivalenteUsdTexto);
+        if (eqNum == null || eqNum < 0) {
+          return { ok: false as const, mensaje: "El equivalente en USD para Euros no es válido." };
+        }
+        montoPagadoUsd = aDinero(eqNum);
       } else {
         montoPagadoUsd = montoPagado;
       }
@@ -484,10 +491,36 @@ export async function crearCompraAction(datos: DatosCompra): Promise<ResultadoCo
     const ahora = new Date();
     const compraId = crypto.randomUUID();
 
+    // Evitar colisión de correlativo si dos usuarios crean compras en paralelo
+    let numeroFinal = c.numero;
+    const [yaExiste] = await db
+      .select({ id: compra.id })
+      .from(compra)
+      .where(eq(compra.numero, numeroFinal))
+      .limit(1);
+
+    if (yaExiste) {
+      const [tot] = await db.select({ n: count() }).from(compra);
+      let seq = (tot?.n ?? 0) + 1;
+      for (let intento = 0; intento < 20; intento++) {
+        const candidato = `CMP-${String(seq).padStart(4, "0")}`;
+        const [dup] = await db
+          .select({ id: compra.id })
+          .from(compra)
+          .where(eq(compra.numero, candidato))
+          .limit(1);
+        if (!dup) {
+          numeroFinal = candidato;
+          break;
+        }
+        seq++;
+      }
+    }
+
     await db.transaction(async (tx) => {
       await tx.insert(compra).values({
         id: compraId,
-        numero: c.numero,
+        numero: numeroFinal,
         numeroFactura: c.numeroFactura,
         fecha: c.fecha,
         fechaEntrega: c.fechaEntrega,
@@ -531,7 +564,7 @@ export async function crearCompraAction(datos: DatosCompra): Promise<ResultadoCo
       try {
         await ingresarItemsAlInventario({
           compraId,
-          numero: c.numero,
+          numero: numeroFinal,
           proveedorNombre: c.proveedorNombre,
           fecha: c.fecha,
           descuentoGlobalPct: c.descuentoPct,
@@ -555,7 +588,7 @@ export async function crearCompraAction(datos: DatosCompra): Promise<ResultadoCo
       actorId: actor.id,
       actorNombre: actor.nombre,
       objetivoId: compraId,
-      objetivoNombre: `${c.numero} (${c.proveedorNombre})`,
+      objetivoNombre: `${numeroFinal} (${c.proveedorNombre})`,
       detalle: `${c.items.length} ${c.items.length === 1 ? "renglón" : "renglones"} · Total ${formatoDinero(c.total)} · ${c.monedaPago}`,
       ip: actor.ip,
     });
@@ -565,8 +598,8 @@ export async function crearCompraAction(datos: DatosCompra): Promise<ResultadoCo
       ok: true,
       compraId,
       mensaje: c.procesar
-        ? `Compra ${c.numero} confirmada e ingresada al inventario.`
-        : `Compra ${c.numero} guardada como pendiente.`,
+        ? `Compra ${numeroFinal} confirmada e ingresada al inventario.`
+        : `Compra ${numeroFinal} guardada como pendiente.`,
     };
   } catch (e) {
     return {

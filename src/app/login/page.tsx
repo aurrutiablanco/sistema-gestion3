@@ -28,7 +28,7 @@ export default function LoginPage() {
       if (error.status === 429) {
         setError("Demasiados intentos. Espera un minuto e inténtalo de nuevo.");
       } else if (error.code === "BANNED_USER") {
-        setError(error.message ?? "Tu usuarioestá desactivado.");
+        setError(error.message ?? "Tu usuario está desactivado.");
       } else {
         setError("Usuario o contraseña incorrectos.");
       }
