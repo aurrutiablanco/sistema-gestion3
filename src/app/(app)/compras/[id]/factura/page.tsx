@@ -50,7 +50,7 @@ async function Contenido({ params }: { params: Promise<{ id: string }> }) {
   const [doc] = await db.select().from(compra).where(eq(compra.id, id)).limit(1);
   if (!doc) notFound();
 
-  const [itemsDb, almacenesDb, provDb] = await Promise.all([
+  const [itemsDb, almacenesDb, provDb, navIdsDb] = await Promise.all([
     db
       .select()
       .from(compraItem)
@@ -60,7 +60,18 @@ async function Contenido({ params }: { params: Promise<{ id: string }> }) {
     doc.proveedorId
       ? db.select().from(proveedor).where(eq(proveedor.id, doc.proveedorId)).limit(1)
       : Promise.resolve([]),
+    db
+      .select({ id: compra.id, numero: compra.numero })
+      .from(compra)
+      .orderBy(asc(compra.creadoEn)),
   ]);
+
+  const idxActual = navIdsDb.findIndex((x) => x.id === id);
+  const anterior = idxActual > 0 ? navIdsDb[idxActual - 1] : null;
+  const siguiente =
+    idxActual >= 0 && idxActual < navIdsDb.length - 1
+      ? navIdsDb[idxActual + 1]
+      : null;
 
   const almPorId = new Map(almacenesDb.map((a) => [a.id, a.nombre]));
   const prov = provDb[0] ?? null;
@@ -121,6 +132,9 @@ async function Contenido({ params }: { params: Promise<{ id: string }> }) {
     <CompraFacturaVista
       compra={data}
       esAdmin={role === "administrador"}
+      anterior={anterior}
+      siguiente={siguiente}
+      posicion={idxActual >= 0 ? { actual: idxActual + 1, total: navIdsDb.length } : null}
     />
   );
 }

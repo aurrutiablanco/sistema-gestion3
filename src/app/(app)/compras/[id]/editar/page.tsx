@@ -53,19 +53,34 @@ async function Contenido({ params }: { params: Promise<{ id: string }> }) {
   if (!doc) notFound();
   if (doc.estado === "anulada") redirect("/compras");
 
-  const [itemsDb, productosDb, categoriasDb, almacenesDb, proveedoresDb, existenciasDb] =
-    await Promise.all([
-      db
-        .select()
-        .from(compraItem)
-        .where(eq(compraItem.compraId, id))
-        .orderBy(asc(compraItem.renglon)),
-      db.select().from(producto).orderBy(asc(producto.nombre)),
-      db.select().from(categoria).orderBy(asc(categoria.nombre)),
-      db.select().from(almacen).orderBy(asc(almacen.nombre)),
-      db.select().from(proveedor).orderBy(asc(proveedor.nombre)),
-      db.select().from(existencia),
-    ]);
+  const [
+    itemsDb,
+    productosDb,
+    categoriasDb,
+    almacenesDb,
+    proveedoresDb,
+    existenciasDb,
+    comprasNavDb,
+  ] = await Promise.all([
+    db
+      .select()
+      .from(compraItem)
+      .where(eq(compraItem.compraId, id))
+      .orderBy(asc(compraItem.renglon)),
+    db.select().from(producto).orderBy(asc(producto.nombre)),
+    db.select().from(categoria).orderBy(asc(categoria.nombre)),
+    db.select().from(almacen).orderBy(asc(almacen.nombre)),
+    db.select().from(proveedor).orderBy(asc(proveedor.nombre)),
+    db.select().from(existencia),
+    db
+      .select({
+        id: compra.id,
+        numero: compra.numero,
+        estado: compra.estado,
+      })
+      .from(compra)
+      .orderBy(asc(compra.creadoEn)),
+  ]);
 
   const catPorId = new Map(categoriasDb.map((c) => [c.id, c.nombre]));
   const stockMapa = new Map<string, number>();
@@ -83,6 +98,7 @@ async function Contenido({ params }: { params: Promise<{ id: string }> }) {
     empaqueNombre: p.empaqueNombre,
     empaqueFactor: p.empaqueFactor,
     costoPromedio: p.costoPromedio,
+    precioVenta: p.precioVenta,
     stockTotal: stockMapa.get(p.id) ?? 0,
   }));
 
@@ -137,6 +153,8 @@ async function Contenido({ params }: { params: Promise<{ id: string }> }) {
       fechaRegistroTexto={edicion.fechaRegistroTexto}
       numeroSugerido={doc.numero}
       edicion={edicion}
+      comprasNav={comprasNavDb}
+      esAdmin={true}
     />
   );
 }

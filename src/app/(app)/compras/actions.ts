@@ -215,7 +215,10 @@ type ItemCalculado = {
   ivaMonto: number;
 };
 
-async function validarYCalcularCompra(datos: DatosCompra) {
+async function validarYCalcularCompra(
+  datos: DatosCompra,
+  exigirProveedorRegistrado = false
+) {
   const parsed = esquemaCompra.safeParse(datos);
   if (!parsed.success) {
     return {
@@ -282,6 +285,13 @@ async function validarYCalcularCompra(datos: DatosCompra) {
     } else {
       proveedorId = null;
     }
+  }
+
+  if (exigirProveedorRegistrado && !proveedorId) {
+    return {
+      ok: false as const,
+      mensaje: "Selecciona un proveedor registrado por código o con el buscador.",
+    };
   }
 
   // Verificar productos y almacenes involucrados
@@ -484,7 +494,7 @@ async function validarYCalcularCompra(datos: DatosCompra) {
 export async function crearCompraAction(datos: DatosCompra): Promise<ResultadoCompra> {
   try {
     const { actor } = await exigirEdicionCompras();
-    const resCalc = await validarYCalcularCompra(datos);
+    const resCalc = await validarYCalcularCompra(datos, true);
     if (!resCalc.ok) return resCalc;
     const c = resCalc.calculado;
 
@@ -871,6 +881,166 @@ export async function anularCompraAction(
     return {
       ok: false,
       mensaje: e instanceof Error ? e.message : "No se pudo anular la compra.",
+    };
+  }
+}
+
+/* ───────────────────── Consultar Compra (Navegación Profit) ───────────────────── */
+
+export type CompraConsultaDetalle = {
+  id: string;
+  numero: string;
+  numeroFactura: string | null;
+  estado: "pendiente" | "confirmada" | "anulada";
+  fechaTexto: string;
+  fechaRegistroTexto: string;
+  condicionPago: "contado" | "credito";
+  proveedorId: string | null;
+  proveedorCodigo: string | null;
+  proveedorNombre: string;
+  proveedorRif: string | null;
+  proveedorTelefono: string | null;
+  proveedorDireccion: string | null;
+  almacenId: string;
+  almacenNombre: string;
+  descripcion: string | null;
+  observacionFinal: string | null;
+  subtotal: number;
+  descuentoPct: number;
+  descuentoMonto: number;
+  recargoMonto: number;
+  ivaMonto: number;
+  total: number;
+  tasaCambio: number;
+  montoBs: number;
+  monedaPago: MonedaPago;
+  estadoPago: EstadoPago;
+  montoPagado: number;
+  montoPagadoUsd: number;
+  saldoPendienteUsd: number;
+  usuarioNombre: string | null;
+  items: {
+    renglon: number;
+    productoId: string;
+    productoCodigo: string;
+    productoNombre: string;
+    medida: "unidad" | "peso";
+    almacenId: string;
+    almacenNombre: string;
+    cantidad: number;
+    cantidadIngresada: number;
+    enEmpaques: boolean;
+    empaqueNombre: string | null;
+    costoUnitario: number;
+    descuentoPct: number;
+    ivaPct: number;
+    neto: number;
+    ivaMonto: number;
+  }[];
+};
+
+const fmtFechaCaracas = new Intl.DateTimeFormat("es-VE", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  timeZone: "America/Caracas",
+});
+
+const fmtFechaHoraCaracas = new Intl.DateTimeFormat("es-VE", {
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "America/Caracas",
+});
+
+export async function obtenerCompraParaFormularioAction(
+  compraId: string
+): Promise<{ ok: true; compra: CompraConsultaDetalle } | { ok: false; mensaje: string }> {
+  try {
+    const session = await getSession();
+    if (!session) return { ok: false, mensaje: "Debes iniciar sesión." };
+    if (!puede(session.user.role, "compras", "ver")) {
+      return { ok: false, mensaje: "No tienes permiso para ver compras." };
+    }
+
+    const [doc] = await db.select().from(compra).where(eq(compra.id, compraId)).limit(1);
+    if (!doc) return { ok: false, mensaje: "Factura de compra no encontrada." };
+
+    const [itemsDb, almacenesDb, provDb] = await Promise.all([
+      db
+        .select()
+        .from(compraItem)
+        .where(eq(compraItem.compraId, compraId))
+        .orderBy(asc(compraItem.renglon)),
+      db.select().from(almacen),
+      doc.proveedorId
+        ? db.select().from(proveedor).where(eq(proveedor.id, doc.proveedorId)).limit(1)
+        : Promise.resolve([]),
+    ]);
+
+    const almPorId = new Map(almacenesDb.map((a) => [a.id, a.nombre]));
+    const prov = provDb[0] ?? null;
+
+    return {
+      ok: true,
+      compra: {
+        id: doc.id,
+        numero: doc.numero,
+        numeroFactura: doc.numeroFactura,
+        estado: doc.estado,
+        fechaTexto: fmtFechaCaracas.format(doc.fecha),
+        fechaRegistroTexto: fmtFechaHoraCaracas.format(doc.creadoEn),
+        condicionPago: doc.condicionPago,
+        proveedorId: doc.proveedorId,
+        proveedorCodigo: doc.proveedorCodigo ?? prov?.codigo ?? null,
+        proveedorNombre: doc.proveedorNombre,
+        proveedorRif: doc.proveedorRif ?? prov?.rif ?? null,
+        proveedorTelefono: prov?.telefono ?? null,
+        proveedorDireccion: prov?.direccion ?? null,
+        almacenId: doc.almacenId,
+        almacenNombre: almPorId.get(doc.almacenId) ?? "Principal",
+        descripcion: doc.descripcion,
+        observacionFinal: doc.observacionFinal,
+        subtotal: doc.subtotal,
+        descuentoPct: doc.descuentoPct,
+        descuentoMonto: doc.descuentoMonto,
+        recargoMonto: doc.recargoMonto,
+        ivaMonto: doc.ivaMonto,
+        total: doc.total,
+        tasaCambio: doc.tasaCambio,
+        montoBs: doc.montoBs,
+        monedaPago: doc.monedaPago,
+        estadoPago: doc.estadoPago,
+        montoPagado: doc.montoPagado,
+        montoPagadoUsd: doc.montoPagadoUsd,
+        saldoPendienteUsd: doc.saldoPendienteUsd,
+        usuarioNombre: doc.usuarioNombre,
+        items: itemsDb.map((it) => ({
+          renglon: it.renglon,
+          productoId: it.productoId,
+          productoCodigo: it.productoCodigo,
+          productoNombre: it.productoNombre,
+          medida: it.medida,
+          almacenId: it.almacenId,
+          almacenNombre: almPorId.get(it.almacenId) ?? "Principal",
+          cantidad: it.cantidad,
+          cantidadIngresada: it.cantidadIngresada,
+          enEmpaques: it.enEmpaques,
+          empaqueNombre: it.empaqueNombre,
+          costoUnitario: it.costoUnitario,
+          descuentoPct: it.descuentoPct,
+          ivaPct: it.ivaPct,
+          neto: it.neto,
+          ivaMonto: it.ivaMonto,
+        })),
+      },
+    };
+  } catch (e) {
+    return {
+      ok: false,
+      mensaje: e instanceof Error ? e.message : "No se pudo cargar la factura.",
     };
   }
 }

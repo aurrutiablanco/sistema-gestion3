@@ -236,17 +236,17 @@ export function ClientesLista({
       </ul>
 
       {/* Tabla Desktop (lg+) */}
-      <div className="mt-2 hidden overflow-hidden rounded-[12px] border border-line bg-card shadow-card lg:block">
+      <div className="mt-2 hidden overflow-hidden rounded-[12px] border border-line-strong bg-card shadow-card lg:block">
         <table className="w-full text-left text-[13px]">
-          <thead className="border-b border-line bg-canvas text-[11.5px] uppercase tracking-[0.04em] text-ash">
+          <thead className="border-b border-line-strong bg-canvas text-[11.5px] font-bold uppercase tracking-[0.04em] text-ink">
             <tr>
-              <th className="px-4 py-3 font-medium">Código</th>
-              <th className="px-4 py-3 font-medium">Cliente</th>
-              <th className="px-4 py-3 font-medium">RIF / Cédula</th>
-              <th className="px-4 py-3 font-medium">Teléfono</th>
-              <th className="px-4 py-3 text-right font-medium">Límite crédito</th>
-              <th className="px-4 py-3 text-right font-medium">Plazo</th>
-              {puedeEditar && <th className="px-4 py-3 text-right font-medium">Acción</th>}
+              <th className="px-4 py-3 font-bold">Código</th>
+              <th className="px-4 py-3 font-bold">Cliente</th>
+              <th className="px-4 py-3 font-bold">RIF / Cédula</th>
+              <th className="px-4 py-3 font-bold">Teléfono</th>
+              <th className="px-4 py-3 text-right font-bold">Límite crédito</th>
+              <th className="px-4 py-3 text-right font-bold">Plazo</th>
+              {puedeEditar && <th className="px-4 py-3 text-right font-bold">Acción</th>}
             </tr>
           </thead>
           <tbody className="divide-y divide-line">

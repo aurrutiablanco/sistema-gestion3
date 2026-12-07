@@ -216,22 +216,22 @@ export function ComprasLista({
     return (
       <>
         {/* Resumen financiero 3 columnas: Monto $, Tasa día, Monto Bs */}
-        <div className="grid grid-cols-3 divide-x divide-line rounded-[12px] border border-line bg-canvas py-3 text-center">
+        <div className="grid grid-cols-3 divide-x divide-line rounded-[12px] border border-line-strong bg-canvas py-3 text-center">
           <div className="px-2">
-            <p className="text-[11px] text-ash">Monto $</p>
-            <p className="mt-0.5 truncate font-display text-[15px] text-ink">
+            <p className="text-[11px] font-bold uppercase text-ink">Monto $</p>
+            <p className="mt-0.5 truncate font-display text-[15px] font-semibold text-ink">
               {formatoDinero(doc.total)}
             </p>
           </div>
           <div className="px-2">
-            <p className="text-[11px] text-ash">Tasa día</p>
-            <p className="mt-0.5 truncate font-display text-[15px] text-ink">
+            <p className="text-[11px] font-bold uppercase text-ink">Tasa día</p>
+            <p className="mt-0.5 truncate font-display text-[15px] font-semibold text-ink">
               {formatoTasa(doc.tasaCambio)}
             </p>
           </div>
           <div className="px-2">
-            <p className="text-[11px] text-ash">Monto Bs</p>
-            <p className="mt-0.5 truncate font-display text-[15px] text-cyan-edge">
+            <p className="text-[11px] font-bold uppercase text-ink">Monto Bs</p>
+            <p className="mt-0.5 truncate font-display text-[15px] font-semibold text-cyan-edge">
               {doc.montoBs > 0 ? formatoBs(doc.montoBs) : "—"}
             </p>
           </div>
@@ -441,20 +441,20 @@ export function ComprasLista({
 
       {/* KPIs */}
       <div className="mt-3 grid grid-cols-3 gap-2 lg:max-w-2xl lg:gap-3">
-        <div className="rounded-[10px] border border-line bg-card px-3 py-2.5 shadow-card">
-          <p className="text-[11px] uppercase tracking-[0.04em] text-ash">Confirmadas</p>
-          <p className="truncate font-display text-lg text-ink lg:text-xl">
+        <div className="rounded-[10px] border border-line-strong bg-card px-3 py-2.5 shadow-card">
+          <p className="text-[11px] font-bold uppercase tracking-[0.04em] text-ink">Confirmadas</p>
+          <p className="truncate font-display text-lg font-semibold text-ink lg:text-xl">
             {formatoDinero(resumen.totalConfirmadas)}
           </p>
         </div>
         <button
           type="button"
           onClick={() => setFiltro(filtro === "pendiente" ? "todas" : "pendiente")}
-          className="rounded-[10px] border border-line bg-card px-3 py-2.5 text-left shadow-card"
+          className="rounded-[10px] border border-line-strong bg-card px-3 py-2.5 text-left shadow-card"
         >
-          <p className="text-[11px] uppercase tracking-[0.04em] text-ash">Pendientes</p>
+          <p className="text-[11px] font-bold uppercase tracking-[0.04em] text-ink">Pendientes</p>
           <p
-            className={`font-display text-xl ${
+            className={`font-display text-xl font-semibold ${
               resumen.pendientes > 0 ? "text-cyan-edge" : "text-ink"
             }`}
           >
@@ -464,18 +464,17 @@ export function ComprasLista({
         <button
           type="button"
           onClick={() => setFiltro(filtro === "saldo" ? "todas" : "saldo")}
-          className="rounded-[10px] border border-line bg-card px-3 py-2.5 text-left shadow-card"
+          className="rounded-[10px] border border-line-strong bg-card px-3 py-2.5 text-left shadow-card"
         >
-          <p className="text-[11px] uppercase tracking-[0.04em] text-ash">Por pagar</p>
-          <p className="truncate font-display text-lg text-ink lg:text-xl">
+          <p className="text-[11px] font-bold uppercase tracking-[0.04em] text-ink">Por pagar</p>
+          <p className="truncate font-display text-lg font-semibold text-ink lg:text-xl">
             {formatoDinero(resumen.saldoPorPagar)}
           </p>
         </button>
       </div>
 
-      <p className="mt-2.5 text-[12.5px]">
+      <p className="mt-2.5 text-[12.5px] font-medium text-warm">
         {filtradas.length} {filtradas.length === 1 ? "compra" : "compras"}
-        <span className="lg:hidden"> · toca <b className="text-ink">⋯</b> para ver monto Bs, formato factura o exportar</span>
       </p>
 
       {/* LISTA MÓVIL (< lg) */}
@@ -577,16 +576,16 @@ export function ComprasLista({
 
       {/* VISTA DESKTOP MASTER-DETAIL (lg+) */}
       <div className="mt-2 hidden lg:grid lg:grid-cols-12 lg:items-start lg:gap-5">
-        <div className="overflow-hidden rounded-[12px] border border-line bg-card shadow-card lg:col-span-8">
+        <div className="overflow-hidden rounded-[12px] border border-line-strong bg-card shadow-card lg:col-span-8">
           <table className="w-full text-left text-[13px]">
-            <thead className="border-b border-line bg-canvas text-[11.5px] uppercase tracking-[0.04em] text-ash">
+            <thead className="border-b border-line-strong bg-canvas text-[11.5px] font-bold uppercase tracking-[0.04em] text-ink">
               <tr>
-                <th className="px-4 py-3 font-medium">Doc. / Fact.</th>
-                <th className="px-4 py-3 font-medium">Proveedor</th>
-                <th className="px-4 py-3 font-medium">Fecha</th>
-                <th className="px-4 py-3 font-medium">Estatus / Pago</th>
-                <th className="px-4 py-3 text-right font-medium">Total $ / Bs</th>
-                <th className="px-3 py-3 text-right font-medium">⋯</th>
+                <th className="px-4 py-3 font-bold">Doc. / Fact.</th>
+                <th className="px-4 py-3 font-bold">Proveedor</th>
+                <th className="px-4 py-3 font-bold">Fecha</th>
+                <th className="px-4 py-3 font-bold">Estatus / Pago</th>
+                <th className="px-4 py-3 text-right font-bold">Total $ / Bs</th>
+                <th className="px-3 py-3 text-right font-bold">⋯</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-line">

@@ -6,11 +6,17 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   ArrowRight,
-  Building2,
   Calendar,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Clock,
-  Package,
+  Download,
+  FilePlus2,
+  FileText,
+  Pencil,
   Plus,
   Search,
   Trash2,
@@ -28,18 +34,24 @@ import {
   type Medida,
 } from "@/lib/inventario/numeros";
 import {
+  ESTADO_PAGO_LABEL,
   MONEDAS_LABEL,
   bsAUsd,
   calcularMontoBs,
   dmyAIso,
   formatoBs,
+  formatoMoneda,
+  formatoTasa,
   isoADmy,
   type EstadoPago,
   type MonedaPago,
 } from "@/lib/compras/formato";
+import { descargarCsvCompra } from "@/lib/compras/exportar";
 import {
   crearCompraAction,
   editarCompraAction,
+  obtenerCompraParaFormularioAction,
+  type CompraConsultaDetalle,
 } from "@/app/(app)/compras/actions";
 import { crearProveedorAction } from "@/app/(app)/proveedores/actions";
 
@@ -53,6 +65,7 @@ export type ProductoCatalogoCompra = {
   empaqueNombre: string | null;
   empaqueFactor: number | null;
   costoPromedio: number;
+  precioVenta: number;
   stockTotal: number;
 };
 
@@ -64,6 +77,12 @@ export type ProveedorCatalogo = {
   telefono: string | null;
   direccion: string | null;
   diasCredito: number;
+};
+
+export type CompraNavItem = {
+  id: string;
+  numero: string;
+  estado: "pendiente" | "confirmada" | "anulada";
 };
 
 export type CompraInicialEdicion = {
@@ -108,20 +127,30 @@ type Renglon = {
   costoTexto: string;
   costoEsPorEmpaque: boolean;
   descuentoPctTexto: string;
-  ivaPct: number; // 0 o 1600
+  ivaPct: number;
 };
 
 type ModoBusqueda = "todos" | "codigo" | "nombre" | "categoria";
 
+const lbl =
+  "mb-1 block text-[11px] font-bold uppercase tracking-[0.04em] text-ink";
 const campo =
-  "h-11 w-full rounded-md border border-line-strong bg-card px-3 text-[15px] text-ink outline-none focus:ring-2 focus:ring-cyan disabled:bg-canvas disabled:text-ash lg:h-10 lg:text-[14px]";
-const campoCompacto =
-  "h-10 w-full rounded-md border border-line-strong bg-card px-2.5 text-[14px] text-ink outline-none focus:ring-2 focus:ring-cyan";
+  "h-11 w-full rounded-md border border-line-strong bg-card px-2.5 text-[15px] text-ink outline-none focus:border-cyan-edge focus:ring-2 focus:ring-cyan/40 disabled:bg-canvas disabled:text-warm lg:h-9 lg:text-[13px]";
+const celdaInput =
+  "h-8 w-full rounded border border-line-strong bg-card px-2 text-[12.5px] text-ink outline-none focus:border-cyan-edge focus:ring-2 focus:ring-cyan/40";
 
 function numATexto(n: number, dec?: number) {
   if (!n) return "";
   const s = dec !== undefined ? n.toFixed(dec) : String(n);
   return s.replace(".", ",");
+}
+
+function textoEmpaque(p: ProductoCatalogoCompra) {
+  if (!p.empaqueFactor || p.empaqueFactor <= 0) return null;
+  const f = new Intl.NumberFormat("es-VE", { maximumFractionDigits: 3 }).format(
+    deMilesimas(p.empaqueFactor)
+  );
+  return `${p.empaqueNombre || "Bto"} ×${f}`;
 }
 
 function calcularRenglon(r: Renglon, descGlobalPct: number) {
@@ -162,6 +191,8 @@ export function ComprasNuevaForm({
   fechaRegistroTexto,
   numeroSugerido,
   edicion,
+  comprasNav = [],
+  esAdmin = false,
 }: {
   productos: ProductoCatalogoCompra[];
   categorias: SimpleRef[];
@@ -171,6 +202,8 @@ export function ComprasNuevaForm({
   fechaRegistroTexto: string;
   numeroSugerido: string;
   edicion?: CompraInicialEdicion;
+  comprasNav?: CompraNavItem[];
+  esAdmin?: boolean;
 }) {
   const router = useRouter();
   const esEdicion = Boolean(edicion);
@@ -180,12 +213,17 @@ export function ComprasNuevaForm({
     almacenes[0]?.id ??
     "principal";
 
-  // En móvil (< lg) se usa wizard de 3 pasos; en PC (lg+) las 3 secciones se ven juntas en 1 pantalla
+  // Navegación estilo Profit Plus entre correlativos registrados
+  const [navIndex, setNavIndex] = useState<number | null>(null);
+  const [compraVista, setCompraVista] = useState<CompraConsultaDetalle | null>(null);
+  const [cargandoVista, setCargandoVista] = useState(false);
+
+  // En móvil (< lg) wizard de 3 pasos
   const [paso, setPaso] = useState<1 | 2 | 3>(1);
 
   const [proveedores, setProveedores] = useState<ProveedorCatalogo[]>(proveedoresIniciales);
 
-  // SECCIÓN 1 — ENCABEZADO
+  // ENCABEZADO
   const [numero] = useState(edicion?.numero ?? numeroSugerido);
   const [numeroFactura, setNumeroFactura] = useState(edicion?.numeroFactura ?? "");
   const [fechaTexto, setFechaTexto] = useState(edicion?.fechaDmy ?? fechaHoyDmy);
@@ -205,19 +243,11 @@ export function ComprasNuevaForm({
   const [codigoProvInput, setCodigoProvInput] = useState(
     edicion?.proveedorCodigo ?? provInicial?.codigo ?? ""
   );
-  const [modoProvManual, setModoProvManual] = useState(
-    Boolean(edicion && !provInicial && edicion.proveedorNombre)
-  );
-  const [proveedorNombreManual, setProveedorNombreManual] = useState(
-    edicion?.proveedorNombre ?? ""
-  );
-  const [proveedorRifManual, setProveedorRifManual] = useState(
-    edicion?.proveedorRif ?? ""
-  );
   const [errorProv, setErrorProv] = useState("");
   const [modalProvAbierto, setModalProvAbierto] = useState(false);
   const [qProv, setQProv] = useState("");
 
+  // Alta rápida de proveedor dentro del modal
   const [creandoProv, setCreandoProv] = useState(false);
   const [nuevoProvCod, setNuevoProvCod] = useState("");
   const [nuevoProvNom, setNuevoProvNom] = useState("");
@@ -227,7 +257,7 @@ export function ComprasNuevaForm({
   const [guardandoProv, setGuardandoProv] = useState(false);
   const [errorNuevoProv, setErrorNuevoProv] = useState("");
 
-  // SECCIÓN 2 — CAPTURA RÁPIDA + RENGLONES
+  // RENGLONES + FILA ACTIVA
   const prodPorId = useMemo(
     () => new Map(productos.map((p) => [p.id, p])),
     [productos]
@@ -266,18 +296,19 @@ export function ComprasNuevaForm({
   const [errorCap, setErrorCap] = useState("");
 
   const fechaNativeRef = useRef<HTMLInputElement>(null);
-  const codigoRef = useRef<HTMLInputElement>(null);
-  const cantidadRef = useRef<HTMLInputElement>(null);
-  const costoRef = useRef<HTMLInputElement>(null);
+  const codigoProvRef = useRef<HTMLInputElement>(null);
+  const codigoRefDesktop = useRef<HTMLInputElement>(null);
+  const cantidadRefDesktop = useRef<HTMLInputElement>(null);
+  const costoRefDesktop = useRef<HTMLInputElement>(null);
+  const codigoRefMobile = useRef<HTMLInputElement>(null);
+  const cantidadRefMobile = useRef<HTMLInputElement>(null);
+  const costoRefMobile = useRef<HTMLInputElement>(null);
 
   const [buscadorAbierto, setBuscadorAbierto] = useState(false);
   const [qBuscador, setQBuscador] = useState("");
   const [modoBuscador, setModoBuscador] = useState<ModoBusqueda>("todos");
   const [catBuscador, setCatBuscador] = useState("");
 
-  const [mostrarAjustesTotales, setMostrarAjustesTotales] = useState(
-    Boolean(edicion && (edicion.descuentoPct > 0 || edicion.recargoMonto > 0))
-  );
   const [descuentoPctTexto, setDescuentoPctTexto] = useState(
     edicion && edicion.descuentoPct > 0 ? numATexto(edicion.descuentoPct / 100) : ""
   );
@@ -285,7 +316,7 @@ export function ComprasNuevaForm({
     edicion && edicion.recargoMonto > 0 ? numATexto(deDinero(edicion.recargoMonto)) : ""
   );
 
-  // SECCIÓN 3 — PAGO MULTIMONEDA, OBSERVACIÓN Y ESTATUS
+  // PAGO Y CIERRE
   const [monedaPago, setMonedaPago] = useState<MonedaPago>(
     edicion?.monedaPago ?? "USD"
   );
@@ -303,6 +334,100 @@ export function ComprasNuevaForm({
 
   const [guardando, setGuardando] = useState<"procesar" | "pendiente" | null>(null);
   const [errorGeneral, setErrorGeneral] = useState("");
+
+  function enfocarElemento(
+    desktopRef: React.RefObject<HTMLInputElement | null>,
+    mobileRef: React.RefObject<HTMLInputElement | null>,
+    seleccionar = false
+  ) {
+    setTimeout(() => {
+      const esDesktop = typeof window !== "undefined" && window.innerWidth >= 1024;
+      const el = esDesktop ? desktopRef.current : mobileRef.current;
+      el?.focus();
+      if (seleccionar) el?.select();
+    }, 30);
+  }
+
+  // Navegación entre correlativos
+  async function navegarACompra(idx: number) {
+    if (idx < 0 || idx >= comprasNav.length) return;
+    const target = comprasNav[idx];
+    setCargandoVista(true);
+    setErrorGeneral("");
+    const res = await obtenerCompraParaFormularioAction(target.id);
+    setCargandoVista(false);
+    if (!res.ok) {
+      setErrorGeneral(res.mensaje);
+      return;
+    }
+    setNavIndex(idx);
+    setCompraVista(res.compra);
+  }
+
+  function limpiarParaNuevaCompra() {
+    if (esEdicion) {
+      router.push("/compras/nueva");
+      return;
+    }
+    setNavIndex(null);
+    setCompraVista(null);
+    setPaso(1);
+    setNumeroFactura("");
+    setFechaTexto(fechaHoyDmy);
+    setCondicionPago("contado");
+    setAlmacenId(almacenDefecto);
+    setTasaCambioTexto("");
+    setDescripcion("");
+    setProvSel(null);
+    setCodigoProvInput("");
+    setErrorProv("");
+    setRenglones([]);
+    setCapProd(null);
+    setCapCodigo("");
+    setCapCantidad("");
+    setCapEnEmpaques(false);
+    setCapCosto("");
+    setCapCostoPorEmpaque(false);
+    setCapDescPct("");
+    setCapIvaPct(1600);
+    setCapAlmacenId(almacenDefecto);
+    setErrorCap("");
+    setDescuentoPctTexto("");
+    setRecargoMontoTexto("");
+    setMonedaPago("USD");
+    setEstadoPago("pagado");
+    setMontoPagadoTexto("");
+    setEquivalenteUsdTexto("");
+    setObservacionFinal("");
+    setConfirmandoBorrar(false);
+    setErrorGeneral("");
+    setTimeout(() => codigoProvRef.current?.focus(), 40);
+  }
+
+  function irPrimera() {
+    if (comprasNav.length === 0) return;
+    navegarACompra(0);
+  }
+  function irAnterior() {
+    if (comprasNav.length === 0) return;
+    if (navIndex === null) {
+      navegarACompra(comprasNav.length - 1);
+    } else if (navIndex > 0) {
+      navegarACompra(navIndex - 1);
+    }
+  }
+  function irSiguiente() {
+    if (comprasNav.length === 0 || navIndex === null) return;
+    if (navIndex < comprasNav.length - 1) {
+      navegarACompra(navIndex + 1);
+    } else {
+      limpiarParaNuevaCompra();
+    }
+  }
+  function irUltima() {
+    if (comprasNav.length === 0) return;
+    navegarACompra(comprasNav.length - 1);
+  }
 
   // Cálculos en vivo
   const descGlobalNum = Math.min(100, Math.max(0, leerNumero(descuentoPctTexto) ?? 0));
@@ -326,7 +451,6 @@ export function ComprasNuevaForm({
     return { subtotal, descuentoMonto, recargoMonto, ivaMonto, total, montoBs };
   }, [renglones, descGlobalPct, recargoMonto, tasaCambio]);
 
-  // Cuando el estado es "pagado", sincroniza automáticamente el monto total en vivo
   const montoPagadoMostrado = useMemo(() => {
     if (estadoPago === "pendiente") return "0,00";
     if (estadoPago === "pagado") {
@@ -369,22 +493,32 @@ export function ComprasNuevaForm({
 
   const previewCaptura = useMemo(() => {
     if (!capProd) return null;
-    const cantNum = leerNumero(capCantidad) ?? 0;
-    if (cantNum <= 0) return { netoBase: 0, costoBase: 0 };
-    const cantMil = aMilesimas(cantNum);
-    const factor = capProd.empaqueFactor ?? 0;
-    const netoBase =
-      capEnEmpaques && factor > 0
-        ? Math.round((cantMil * factor) / ESCALA_CANTIDAD)
-        : cantMil;
-
-    const costoNum = leerNumero(capCosto) ?? 0;
-    let costoBase = aDinero(Math.max(0, costoNum));
-    if (capEnEmpaques && capCostoPorEmpaque && factor > 0) {
-      costoBase = Math.round((costoBase * ESCALA_CANTIDAD) / factor);
-    }
-    return { netoBase, costoBase };
-  }, [capProd, capCantidad, capEnEmpaques, capCosto, capCostoPorEmpaque]);
+    const calc = calcularRenglon(
+      {
+        uid: "preview",
+        producto: capProd,
+        almacenId: capAlmacenId,
+        cantidadTexto: capCantidad,
+        enEmpaques: capEnEmpaques,
+        costoTexto: capCosto,
+        costoEsPorEmpaque: capCostoPorEmpaque,
+        descuentoPctTexto: capDescPct,
+        ivaPct: capIvaPct,
+      },
+      descGlobalPct
+    );
+    return calc;
+  }, [
+    capProd,
+    capAlmacenId,
+    capCantidad,
+    capEnEmpaques,
+    capCosto,
+    capCostoPorEmpaque,
+    capDescPct,
+    capIvaPct,
+    descGlobalPct,
+  ]);
 
   const productosBuscador = useMemo(() => {
     const q = qBuscador.trim().toLowerCase();
@@ -439,7 +573,7 @@ export function ComprasNuevaForm({
     const match = proveedores.find((p) => p.codigo.toUpperCase() === q);
     if (!match) {
       setProvSel(null);
-      setErrorProv(`No existe proveedor con código "${q}". Usa Buscar o créalo rápido.`);
+      setErrorProv(`Código "${q}" no registrado.`);
       return;
     }
     seleccionarProveedor(match);
@@ -448,7 +582,6 @@ export function ComprasNuevaForm({
   function seleccionarProveedor(p: ProveedorCatalogo) {
     setProvSel(p);
     setCodigoProvInput(p.codigo);
-    setModoProvManual(false);
     setErrorProv("");
     if (p.diasCredito > 0) setCondicionPago("credito");
   }
@@ -487,13 +620,17 @@ export function ComprasNuevaForm({
     seleccionarProveedor(nuevo);
     setCreandoProv(false);
     setModalProvAbierto(false);
+    setNuevoProvCod("");
+    setNuevoProvNom("");
+    setNuevoProvRif("");
+    setNuevoProvTel("");
+    setNuevoProvDir("");
   }
 
   function irAPaso2() {
     setErrorGeneral("");
-    const nombreProvFinal = provSel ? provSel.nombre : proveedorNombreManual.trim();
-    if (!nombreProvFinal) {
-      setErrorGeneral("Selecciona un proveedor por código o escribe su nombre.");
+    if (!provSel && !edicion?.proveedorNombre) {
+      setErrorGeneral("Selecciona un proveedor registrado.");
       return;
     }
     if (!fechaTexto.trim()) {
@@ -502,7 +639,7 @@ export function ComprasNuevaForm({
     }
     setCapAlmacenId(almacenId);
     setPaso(2);
-    setTimeout(() => codigoRef.current?.focus(), 60);
+    enfocarElemento(codigoRefDesktop, codigoRefMobile);
   }
 
   function cargarProductoEnCaptura(p: ProductoCatalogoCompra) {
@@ -516,19 +653,19 @@ export function ComprasNuevaForm({
     setCapIvaPct(1600);
     setCapAlmacenId(almacenId);
     setErrorCap("");
-    setTimeout(() => {
-      cantidadRef.current?.focus();
-      cantidadRef.current?.select();
-    }, 30);
+    enfocarElemento(cantidadRefDesktop, cantidadRefMobile, true);
   }
 
   function manejarEnterCodigo() {
     const q = capCodigo.trim().toUpperCase();
     setErrorCap("");
-    if (!q) return;
+    if (!q) {
+      setBuscadorAbierto(true);
+      return;
+    }
     const match = productos.find((p) => p.codigo.toUpperCase() === q);
     if (!match) {
-      setErrorCap(`No se encontró el código "${q}".`);
+      setErrorCap(`Código "${q}" no encontrado.`);
       return;
     }
     cargarProductoEnCaptura(match);
@@ -541,20 +678,20 @@ export function ComprasNuevaForm({
         manejarEnterCodigo();
         return;
       }
-      setErrorCap("Escribe un código o toca la lupa para seleccionar un producto.");
-      codigoRef.current?.focus();
+      setErrorCap("Ingresa un código o busca el producto.");
+      enfocarElemento(codigoRefDesktop, codigoRefMobile);
       return;
     }
     const cantNum = leerNumero(capCantidad);
     if (cantNum == null || cantNum <= 0) {
-      setErrorCap("Indica una cantidad mayor a cero.");
-      cantidadRef.current?.focus();
+      setErrorCap("Cantidad inválida.");
+      enfocarElemento(cantidadRefDesktop, cantidadRefMobile, true);
       return;
     }
     const costoNum = capCosto.trim() ? leerNumero(capCosto) : 0;
     if (costoNum == null || costoNum < 0) {
-      setErrorCap("El costo ingresado no es válido.");
-      costoRef.current?.focus();
+      setErrorCap("Costo inválido.");
+      enfocarElemento(costoRefDesktop, costoRefMobile, true);
       return;
     }
 
@@ -581,7 +718,13 @@ export function ComprasNuevaForm({
     setCapCostoPorEmpaque(false);
     setCapDescPct("");
     setErrorGeneral("");
-    setTimeout(() => codigoRef.current?.focus(), 30);
+    enfocarElemento(codigoRefDesktop, codigoRefMobile);
+  }
+
+  function actualizarRenglon(uid: string, patch: Partial<Renglon>) {
+    setRenglones((prev) =>
+      prev.map((r) => (r.uid === uid ? { ...r, ...patch } : r))
+    );
   }
 
   function quitarRenglon(uid: string) {
@@ -591,7 +734,7 @@ export function ComprasNuevaForm({
   function irAPaso3() {
     setErrorGeneral("");
     if (renglones.length === 0) {
-      setErrorGeneral("Agrega al menos un producto antes de continuar al pago.");
+      setErrorGeneral("Agrega al menos un producto.");
       return;
     }
     if (!esEdicion && estadoPago === "pagado" && !montoPagadoTexto.trim()) {
@@ -634,16 +777,21 @@ export function ComprasNuevaForm({
 
   async function guardar(procesar: boolean) {
     setErrorGeneral("");
-    const provNombreFinal = provSel ? provSel.nombre : proveedorNombreManual.trim();
+    const provNombreFinal = provSel?.nombre ?? edicion?.proveedorNombre ?? "";
+    if (!provSel && !esEdicion) {
+      setErrorGeneral("Selecciona un proveedor registrado.");
+      codigoProvRef.current?.focus();
+      return;
+    }
     if (!provNombreFinal) {
-      setErrorGeneral("Selecciona un proveedor por código o escribe su nombre.");
+      setErrorGeneral("Selecciona un proveedor registrado.");
       return;
     }
     if (renglones.length === 0) {
-      setErrorGeneral("Agrega al menos un producto a la compra.");
+      setErrorGeneral("Agrega al menos un producto.");
+      enfocarElemento(codigoRefDesktop, codigoRefMobile);
       return;
     }
-    const provRifFinal = provSel ? provSel.rif : proveedorRifManual.trim() || null;
 
     setGuardando(procesar ? "procesar" : "pendiente");
     const payload = {
@@ -652,9 +800,9 @@ export function ComprasNuevaForm({
       fechaTexto,
       fechaEntregaTexto: null,
       condicionPago,
-      proveedorId: provSel?.id ?? null,
-      proveedorCodigo: provSel?.codigo ?? (codigoProvInput.trim() || null),
-      proveedorRif: provRifFinal,
+      proveedorId: provSel?.id ?? edicion?.proveedorId ?? null,
+      proveedorCodigo: provSel?.codigo ?? edicion?.proveedorCodigo ?? null,
+      proveedorRif: provSel?.rif ?? edicion?.proveedorRif ?? null,
       proveedorNombre: provNombreFinal,
       almacenId,
       descripcion: descripcion.trim() || null,
@@ -701,1405 +849,1841 @@ export function ComprasNuevaForm({
     router.refresh();
   }
 
-  const nombreProvResumen = provSel?.nombre || proveedorNombreManual || "Sin proveedor";
+  const soloLectura = compraVista !== null;
+  const hayNavegacion = !esEdicion && comprasNav.length > 0;
 
-  const bloqueTotalizados = (
-    <section className="rounded-[12px] border border-line bg-card p-4 shadow-card">
-      <div className="flex items-center justify-between">
-        <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ash">
-          Totalizados y cierre
-        </p>
-        <button
-          type="button"
-          onClick={() => setMostrarAjustesTotales(!mostrarAjustesTotales)}
-          className="text-[11.5px] font-medium text-cyan-edge"
+  /* ───────────────────── BARRA SUPERIOR ESTILO PROFIT PLUS ───────────────────── */
+  const barraNavegacion = (
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-[10px] border border-line-strong bg-card px-3 py-2 shadow-card">
+      <div className="flex flex-wrap items-center gap-1.5">
+        <Link
+          href="/compras"
+          className="inline-flex h-8 items-center gap-1 rounded-md border border-line-strong bg-canvas px-2.5 text-[12px] font-semibold text-ink hover:bg-card"
         >
-          {mostrarAjustesTotales ? "Ocultar desc./flete" : "+ Desc. global / Flete"}
-        </button>
+          <ArrowLeft size={14} />
+          Compras
+        </Link>
+
+        {hayNavegacion && (
+          <div className="ml-1 flex items-center gap-0.5 rounded-md border border-line-strong bg-canvas p-0.5">
+            <button
+              type="button"
+              onClick={irPrimera}
+              disabled={cargandoVista || navIndex === 0}
+              title="Primera compra"
+              className="flex h-7 w-7 items-center justify-center rounded text-ink hover:bg-card disabled:opacity-35"
+            >
+              <ChevronsLeft size={15} />
+            </button>
+            <button
+              type="button"
+              onClick={irAnterior}
+              disabled={cargandoVista || navIndex === 0}
+              title="Compra anterior"
+              className="flex h-7 w-7 items-center justify-center rounded text-ink hover:bg-card disabled:opacity-35"
+            >
+              <ChevronLeft size={15} />
+            </button>
+            <span className="px-2 font-mono text-[12px] font-bold text-ink">
+              {cargandoVista
+                ? "…"
+                : compraVista
+                  ? `${compraVista.numero} (${(navIndex ?? 0) + 1}/${comprasNav.length})`
+                  : `${numero} · Nuevo`}
+            </span>
+            <button
+              type="button"
+              onClick={irSiguiente}
+              disabled={cargandoVista || navIndex === null}
+              title="Compra siguiente"
+              className="flex h-7 w-7 items-center justify-center rounded text-ink hover:bg-card disabled:opacity-35"
+            >
+              <ChevronRight size={15} />
+            </button>
+            <button
+              type="button"
+              onClick={irUltima}
+              disabled={cargandoVista || navIndex === comprasNav.length - 1}
+              title="Última compra registrada"
+              className="flex h-7 w-7 items-center justify-center rounded text-ink hover:bg-card disabled:opacity-35"
+            >
+              <ChevronsRight size={15} />
+            </button>
+          </div>
+        )}
+
+        {esEdicion && (
+          <span className="ml-1 rounded-md border border-cyan-edge/40 bg-wash/60 px-2.5 py-1 font-mono text-[12px] font-bold text-ink">
+            Editando {numero}
+          </span>
+        )}
+
+        {compraVista && (
+          <span
+            className={`rounded-full border px-2 py-0.5 text-[11px] font-bold uppercase ${
+              compraVista.estado === "confirmada"
+                ? "border-cyan-edge/40 bg-wash/60 text-cyan-edge"
+                : compraVista.estado === "pendiente"
+                  ? "border-line-strong bg-canvas text-ink"
+                  : "border-line bg-canvas text-warm line-through"
+            }`}
+          >
+            {compraVista.estado}
+          </span>
+        )}
       </div>
 
-      {mostrarAjustesTotales && (
-        <div className="mt-2.5 grid grid-cols-2 gap-2">
-          <div>
-            <label className="mb-1 block text-[11.5px] text-warm">Desc. global (%)</label>
-            <input
-              inputMode="decimal"
-              value={descuentoPctTexto}
-              onChange={(e) => setDescuentoPctTexto(e.target.value)}
-              placeholder="0"
-              className={campoCompacto}
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-[11.5px] text-warm">Recargo / Flete ($)</label>
-            <input
-              inputMode="decimal"
-              value={recargoMontoTexto}
-              onChange={(e) => setRecargoMontoTexto(e.target.value)}
-              placeholder="0,00"
-              className={campoCompacto}
-            />
-          </div>
-        </div>
-      )}
-
-      <dl className="mt-2.5 space-y-1.5 text-[13.5px]">
-        <div className="flex justify-between">
-          <dt>Subtotal</dt>
-          <dd className="text-ink">{formatoDinero(resumenTotales.subtotal)}</dd>
-        </div>
-        {resumenTotales.descuentoMonto > 0 && (
-          <div className="flex justify-between">
-            <dt>Descuento ({descGlobalNum}%)</dt>
-            <dd className="text-ink">−{formatoDinero(resumenTotales.descuentoMonto)}</dd>
-          </div>
-        )}
-        {resumenTotales.recargoMonto > 0 && (
-          <div className="flex justify-between">
-            <dt>Recargo / Flete</dt>
-            <dd className="text-ink">+{formatoDinero(resumenTotales.recargoMonto)}</dd>
-          </div>
-        )}
-        <div className="flex justify-between">
-          <dt>I.V.A.</dt>
-          <dd className="text-ink">{formatoDinero(resumenTotales.ivaMonto)}</dd>
-        </div>
-        <div className="flex items-baseline justify-between border-t border-line pt-2 font-semibold text-ink">
-          <dt>Total USD</dt>
-          <dd className="font-display text-xl">{formatoDinero(resumenTotales.total)}</dd>
-        </div>
-        {tasaCambio > 0 && (
-          <div className="flex items-baseline justify-between font-medium text-cyan-edge">
-            <dt className="text-[13px]">Total Bs (Tasa {tasaCambioTexto})</dt>
-            <dd className="font-display text-base">
-              {formatoBs(resumenTotales.montoBs)}
-            </dd>
-          </div>
-        )}
-      </dl>
-
-      {/* Botones de cierre integrados en PC (en móvil van en Paso 3) */}
-      <div className="mt-4 hidden space-y-2 border-t border-line pt-3.5 lg:block">
-        {errorGeneral && (
-          <p role="alert" className="rounded-md border border-line-strong bg-canvas px-3 py-2 text-[12.5px] text-ink">
-            {errorGeneral}
-          </p>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            disabled={guardando !== null}
-            onClick={() => guardar(true)}
-            className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-full border border-cyan-edge bg-cyan px-4 text-[13px] font-medium text-white disabled:opacity-60"
-          >
-            <CheckCircle2 size={16} />
-            {guardando === "procesar"
-              ? "Guardando…"
-              : esEdicion
-                ? "Guardar cambios"
-                : "Confirmar compra"}
-          </button>
-          <button
-            type="button"
-            disabled={guardando !== null}
-            onClick={() => guardar(false)}
-            className="flex h-10 items-center justify-center gap-1.5 rounded-full border border-line-strong bg-card px-4 text-[13px] font-medium text-ink disabled:opacity-60"
-          >
-            <Clock size={15} />
-            {guardando === "pendiente" ? "Guardando…" : "Guardar pendiente"}
-          </button>
-          {!esEdicion && (
-            !confirmandoBorrar ? (
-              <button
-                type="button"
-                onClick={() => setConfirmandoBorrar(true)}
-                className="h-10 rounded-full border border-line bg-canvas px-3.5 text-[12.5px] text-warm hover:text-ink"
+      <div className="flex flex-wrap items-center gap-1.5">
+        {compraVista ? (
+          <>
+            <Link
+              href={`/compras/${compraVista.id}/factura`}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line-strong bg-card px-2.5 text-[12px] font-semibold text-ink hover:bg-canvas"
+            >
+              <FileText size={14} />
+              Ver Factura
+            </Link>
+            <button
+              type="button"
+              onClick={() => descargarCsvCompra(compraVista)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line-strong bg-card px-2.5 text-[12px] font-semibold text-ink hover:bg-canvas"
+            >
+              <Download size={14} />
+              Excel
+            </button>
+            {esAdmin && compraVista.estado !== "anulada" && (
+              <Link
+                href={`/compras/${compraVista.id}/editar`}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line-strong bg-card px-2.5 text-[12px] font-semibold text-ink hover:bg-canvas"
               >
-                Borrar
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => router.push("/compras")}
-                className="h-10 rounded-full bg-soot px-3.5 text-[12.5px] font-medium text-white"
-              >
-                ¿Descartar? Sí
-              </button>
-            )
-          )}
-        </div>
-      </div>
-    </section>
-  );
-
-  return (
-    <div className="pb-12 lg:space-y-4 lg:pb-8">
-      {/* BARRA SUPERIOR MÓVIL (< lg) */}
-      <div className="mb-3 flex items-center justify-between gap-2 lg:hidden">
-        {paso === 1 ? (
-          <Link
-            href="/compras"
-            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-card px-3 text-[12.5px] font-medium text-ink"
-          >
-            <ArrowLeft size={14} />
-            Volver a Compras
-          </Link>
+                <Pencil size={13} />
+                Editar
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={limpiarParaNuevaCompra}
+              className="inline-flex h-8 items-center gap-1.5 rounded-md border border-cyan-edge bg-cyan px-3 text-[12px] font-semibold text-white"
+            >
+              <FilePlus2 size={14} />
+              Nueva
+            </button>
+          </>
         ) : (
           <button
             type="button"
-            onClick={() => setPaso(paso === 3 ? 2 : 1)}
-            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-card px-3 text-[12.5px] font-medium text-ink"
+            onClick={limpiarParaNuevaCompra}
+            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-line-strong bg-canvas px-2.5 text-[12px] font-semibold text-ink hover:bg-card"
           >
-            <ArrowLeft size={14} />
-            {paso === 2 ? "Encabezado" : "Productos"}
+            <FilePlus2 size={14} />
+            Limpiar
           </button>
         )}
-
-        <span className="rounded-full bg-wash px-3 py-1 text-[12px] font-medium text-cyan-edge">
-          {esEdicion ? `Editando · ${numero}` : `Paso ${paso} de 3 · ${numero}`}
-        </span>
       </div>
+    </div>
+  );
 
-      {/* BARRA SUPERIOR PC (lg+) */}
-      <div className="hidden items-center justify-between gap-3 lg:flex">
-        <div className="flex items-center gap-3">
-          <Link
-            href="/compras"
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-card px-3.5 text-[13px] font-medium text-ink hover:border-line-strong"
-          >
-            <ArrowLeft size={15} />
-            Volver a Compras
-          </Link>
-          <h2 className="font-display text-2xl tracking-[-0.02em] text-ink">
-            {esEdicion ? "Editar compra" : "Nueva compra"}
-          </h2>
-          <span className="rounded-full border border-line bg-card px-3 py-0.5 font-mono text-[12.5px] font-medium text-ink">
-            {numero}
-          </span>
-        </div>
+  /* ───────────────────── MODO CONSULTA (FLECHAS PROFIT PLUS) ───────────────────── */
+  if (soloLectura && compraVista) {
+    return (
+      <div className="pb-12">
+        {barraNavegacion}
 
-        <span className="rounded-full border border-line bg-card px-3.5 py-1 text-[12.5px] font-medium text-ink">
-          {tasaCambio > 0 ? `Tasa: Bs ${tasaCambioTexto}/$` : "Tasa del día sin cargar"}
-        </span>
-      </div>
-
-      {/* ================================================================ */}
-      {/* SECCIÓN 1: ENCABEZADO Y PROVEEDOR (Paso 1 móvil / siempre en PC) */}
-      {/* ================================================================ */}
-      <div className={paso === 1 ? "space-y-3" : "hidden space-y-3 lg:block"}>
-        <div className="flex items-center justify-between gap-2 lg:hidden">
-          <h2 className="font-display text-2xl tracking-[-0.02em] text-ink">
-            {esEdicion ? "Editar compra" : "Nueva compra"}
-          </h2>
-          <span className="rounded-full border border-line bg-card px-3 py-0.5 font-mono text-[12px] font-medium text-ink">
-            {numero}
-          </span>
-        </div>
-
-        {/* Tarjeta unificada en PC / tarjetas limpias en móvil */}
-        <section className="rounded-[12px] border border-line bg-card p-4 shadow-card">
-          <div className="flex items-center justify-between">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ash">
-              1 · Encabezado y proveedor
-            </p>
-            <button
-              type="button"
-              onClick={() => {
-                setModoProvManual(!modoProvManual);
-                setErrorProv("");
-              }}
-              className="text-[11.5px] font-medium text-cyan-edge"
-            >
-              {modoProvManual ? "Usar código proveedor" : "Escribir proveedor manual"}
-            </button>
-          </div>
-
-          {/* Fila A: Datos de factura (2 cols móvil, 6 cols PC) */}
-          <div className="mt-2.5 grid grid-cols-2 gap-2.5 lg:grid-cols-6">
-            <div className="rounded-lg border border-line bg-canvas/70 px-3 py-1.5">
-              <span className="block text-[11px] text-ash">Correlativo</span>
-              <span className="font-mono text-[14px] font-semibold text-ink">
-                {numero}
-              </span>
-            </div>
-
-            <div className="rounded-lg border border-line-strong bg-card px-3 py-1.5 focus-within:ring-2 focus-within:ring-cyan">
-              <label htmlFor="in-num-factura" className="block text-[11px] text-ash">
-                Nº Factura Prov.
-              </label>
-              <input
-                id="in-num-factura"
-                value={numeroFactura}
-                onChange={(e) => setNumeroFactura(e.target.value)}
-                placeholder="00-048291"
-                className="w-full bg-transparent text-[14px] font-medium uppercase text-ink outline-none placeholder:font-normal placeholder:text-ash"
-              />
-            </div>
-
-            <div className="rounded-lg border border-line-strong bg-card px-3 py-1.5 focus-within:ring-2 focus-within:ring-cyan">
-              <label htmlFor="in-fecha-fac" className="block text-[11px] text-ash">
-                Fecha factura <span className="text-[10px]">(2× clic)</span>
-              </label>
-              <div className="flex items-center gap-1">
-                <input
-                  id="in-fecha-fac"
-                  value={fechaTexto}
-                  onChange={(e) => setFechaTexto(e.target.value)}
-                  onDoubleClick={abrirCalendario}
-                  placeholder="DD/MM/AAAA"
-                  className="w-full bg-transparent text-[14px] font-medium text-ink outline-none"
-                />
-                <input
-                  ref={fechaNativeRef}
-                  type="date"
-                  value={dmyAIso(fechaTexto)}
-                  onChange={(e) => {
-                    if (e.target.value) setFechaTexto(isoADmy(e.target.value));
-                  }}
-                  className="sr-only"
-                  tabIndex={-1}
-                />
-                <button
-                  type="button"
-                  onClick={abrirCalendario}
-                  aria-label="Abrir calendario"
-                  className="shrink-0 rounded p-0.5 text-warm hover:text-ink"
-                >
-                  <Calendar size={14} />
-                </button>
+        {/* ENCABEZADO SOLO LECTURA */}
+        <section className="rounded-[10px] border border-line-strong bg-card p-3.5 shadow-card">
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-[120px_1fr_130px_145px_115px_1fr_115px]">
+            <div>
+              <span className={lbl}>Correlativo</span>
+              <div className="flex h-9 items-center rounded-md border border-line bg-canvas px-2.5 font-mono text-[13px] font-bold text-ink">
+                {compraVista.numero}
               </div>
             </div>
-
-            <div className="rounded-lg border border-line bg-canvas/70 px-3 py-1.5">
-              <span className="block text-[11px] text-ash">Fecha registro</span>
-              <span className="text-[13px] font-medium text-warm">
-                {fechaRegistroTexto}
-              </span>
+            <div>
+              <span className={lbl}>N° Factura</span>
+              <div className="flex h-9 items-center rounded-md border border-line bg-canvas px-2.5 font-mono text-[13px] font-semibold text-ink">
+                {compraVista.numeroFactura || "—"}
+              </div>
             </div>
-
-            <div className="rounded-lg border border-line-strong bg-card px-3 py-1.5 focus-within:ring-2 focus-within:ring-cyan">
-              <label htmlFor="in-tasa" className="block text-[11px] text-ash">
-                Tasa del día (Bs/$)
-              </label>
-              <input
-                id="in-tasa"
-                inputMode="decimal"
-                value={tasaCambioTexto}
-                onChange={(e) => setTasaCambioTexto(e.target.value)}
-                placeholder="54,80"
-                className="w-full bg-transparent text-[14px] font-semibold text-ink outline-none placeholder:font-normal placeholder:text-ash"
-              />
+            <div>
+              <span className={lbl}>Fecha</span>
+              <div className="flex h-9 items-center rounded-md border border-line bg-canvas px-2.5 text-[13px] text-ink">
+                {compraVista.fechaTexto}
+              </div>
             </div>
-
-            <div className="rounded-lg border border-line-strong bg-card px-3 py-1.5">
-              <label htmlFor="in-almacen" className="block text-[11px] text-ash">
-                Almacén
-              </label>
-              <select
-                id="in-almacen"
-                value={almacenId}
-                onChange={(e) => {
-                  setAlmacenId(e.target.value);
-                  setCapAlmacenId(e.target.value);
-                }}
-                className="w-full bg-transparent text-[14px] font-medium text-ink outline-none"
-              >
-                {almacenes.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.nombre}
-                  </option>
-                ))}
-              </select>
+            <div>
+              <span className={lbl}>Registro</span>
+              <div className="flex h-9 items-center truncate rounded-md border border-line bg-canvas px-2.5 text-[12px] text-warm">
+                {compraVista.fechaRegistroTexto}
+              </div>
+            </div>
+            <div>
+              <span className={lbl}>Condición</span>
+              <div className="flex h-9 items-center rounded-md border border-line bg-canvas px-2.5 text-[13px] text-ink">
+                {compraVista.condicionPago === "credito" ? "Crédito" : "Contado"}
+              </div>
+            </div>
+            <div>
+              <span className={lbl}>Almacén</span>
+              <div className="flex h-9 items-center rounded-md border border-line bg-canvas px-2.5 text-[13px] text-ink">
+                {compraVista.almacenNombre}
+              </div>
+            </div>
+            <div>
+              <span className={lbl}>Tasa Bs/$</span>
+              <div className="flex h-9 items-center rounded-md border border-line bg-canvas px-2.5 font-mono text-[13px] text-ink">
+                {compraVista.tasaCambio > 0 ? formatoTasa(compraVista.tasaCambio) : "—"}
+              </div>
             </div>
           </div>
 
-          {/* Fila B: Proveedor + Condición + Nota (apilada en móvil, 1 línea en PC) */}
-          <div className="mt-3 grid grid-cols-1 gap-2.5 lg:grid-cols-12 lg:items-end">
-            {!modoProvManual ? (
-              <>
-                <div className="lg:col-span-3">
-                  <label className="mb-1 block text-[11.5px] text-warm">
-                    Código proveedor
-                  </label>
-                  <div className="flex gap-1.5">
+          <div className="mt-2.5 grid grid-cols-1 gap-2.5 lg:grid-cols-[150px_1fr_240px]">
+            <div>
+              <span className={lbl}>Cód. Proveedor</span>
+              <div className="flex h-9 items-center rounded-md border border-line bg-canvas px-2.5 font-mono text-[13px] font-bold text-ink">
+                {compraVista.proveedorCodigo || "—"}
+              </div>
+            </div>
+            <div>
+              <span className={lbl}>Proveedor</span>
+              <div className="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-0.5 rounded-md border border-line bg-canvas px-2.5 py-1.5 text-[13px]">
+                <b className="text-ink">{compraVista.proveedorNombre}</b>
+                {compraVista.proveedorRif && (
+                  <span className="font-mono text-[12px] text-warm">
+                    RIF: {compraVista.proveedorRif}
+                  </span>
+                )}
+                {compraVista.proveedorTelefono && (
+                  <span className="text-[12px] text-warm">
+                    Tel: {compraVista.proveedorTelefono}
+                  </span>
+                )}
+              </div>
+            </div>
+            <div>
+              <span className={lbl}>Nota</span>
+              <div className="flex h-9 items-center truncate rounded-md border border-line bg-canvas px-2.5 text-[13px] text-ink">
+                {compraVista.descripcion || "—"}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* TABLA DETALLE SOLO LECTURA */}
+        <section className="mt-3 overflow-hidden rounded-[10px] border border-line-strong bg-card shadow-card">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-left text-[12.5px]">
+              <thead className="border-b border-line-strong bg-canvas text-[11px] font-bold uppercase tracking-[0.04em] text-ink">
+                <tr>
+                  <th className="w-10 border-r border-line px-2 py-2 text-center">Reng</th>
+                  <th className="w-28 border-r border-line px-2.5 py-2">Código</th>
+                  <th className="border-r border-line px-2.5 py-2">Descripción</th>
+                  <th className="w-28 border-r border-line px-2.5 py-2">Almacén</th>
+                  <th className="w-20 border-r border-line px-2 py-2 text-right">Cant.</th>
+                  <th className="w-28 border-r border-line px-2 py-2">Magnitud</th>
+                  <th className="w-24 border-r border-line px-2 py-2 text-right text-cyan-edge">Neto</th>
+                  <th className="w-24 border-r border-line px-2 py-2 text-right">Costo $</th>
+                  <th className="w-16 border-r border-line px-2 py-2 text-right">% Desc</th>
+                  <th className="w-16 border-r border-line px-2 py-2 text-center">I.V.A.</th>
+                  <th className="w-28 px-2.5 py-2 text-right">Total $</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {compraVista.items.map((it) => {
+                  const mag = it.enEmpaques
+                    ? it.empaqueNombre || "Bulto"
+                    : it.medida === "peso"
+                      ? "kg"
+                      : "und";
+                  return (
+                    <tr key={`${it.renglon}-${it.productoId}`} className="bg-card">
+                      <td className="border-r border-line px-2 py-2 text-center font-mono text-warm">
+                        {it.renglon}
+                      </td>
+                      <td className="border-r border-line px-2.5 py-2 font-mono font-semibold text-ink">
+                        {it.productoCodigo}
+                      </td>
+                      <td className="border-r border-line px-2.5 py-2 font-medium text-ink">
+                        {it.productoNombre}
+                      </td>
+                      <td className="border-r border-line px-2.5 py-2 text-warm">
+                        {it.almacenNombre}
+                      </td>
+                      <td className="border-r border-line px-2 py-2 text-right font-mono text-ink">
+                        {new Intl.NumberFormat("es-VE", { maximumFractionDigits: 3 }).format(
+                          deMilesimas(it.cantidadIngresada)
+                        )}
+                      </td>
+                      <td className="border-r border-line px-2 py-2 text-ink">{mag}</td>
+                      <td className="border-r border-line px-2 py-2 text-right font-mono font-semibold text-cyan-edge">
+                        {formatoCantidad(it.cantidad, it.medida)}
+                      </td>
+                      <td className="border-r border-line px-2 py-2 text-right font-mono text-ink">
+                        {formatoDinero(it.costoUnitario)}
+                      </td>
+                      <td className="border-r border-line px-2 py-2 text-right font-mono text-warm">
+                        {it.descuentoPct > 0 ? `${(it.descuentoPct / 100).toFixed(1)}%` : "0%"}
+                      </td>
+                      <td className="border-r border-line px-2 py-2 text-center font-mono text-warm">
+                        {it.ivaPct > 0 ? `${(it.ivaPct / 100).toFixed(0)}%` : "Ex."}
+                      </td>
+                      <td className="px-2.5 py-2 text-right font-mono font-bold text-ink">
+                        {formatoDinero(it.neto)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        {/* PIE SOLO LECTURA */}
+        <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[1fr_340px]">
+          <section className="rounded-[10px] border border-line-strong bg-card p-3.5 shadow-card text-[13px]">
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              <div>
+                <span className={lbl}>Moneda</span>
+                <p className="font-semibold text-ink">{MONEDAS_LABEL[compraVista.monedaPago]}</p>
+              </div>
+              <div>
+                <span className={lbl}>Pago</span>
+                <p className="font-semibold text-ink">{ESTADO_PAGO_LABEL[compraVista.estadoPago]}</p>
+              </div>
+              <div>
+                <span className={lbl}>Pagado</span>
+                <p className="font-mono font-bold text-ink">
+                  {formatoMoneda(compraVista.montoPagado, compraVista.monedaPago)}
+                </p>
+              </div>
+              <div>
+                <span className={lbl}>Saldo</span>
+                <p className="font-mono font-bold text-ink">
+                  {formatoDinero(compraVista.saldoPendienteUsd)}
+                </p>
+              </div>
+            </div>
+            {compraVista.observacionFinal && (
+              <div className="mt-3 border-t border-line pt-2.5">
+                <span className={lbl}>Observación</span>
+                <p className="text-ink">{compraVista.observacionFinal}</p>
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-[10px] border border-line-strong bg-card p-3.5 shadow-card text-[13px]">
+            <dl className="space-y-1.5">
+              <div className="flex justify-between">
+                <dt className="font-semibold text-warm">Subtotal</dt>
+                <dd className="font-mono font-semibold text-ink">
+                  {formatoDinero(compraVista.subtotal)}
+                </dd>
+              </div>
+              {compraVista.descuentoMonto > 0 && (
+                <div className="flex justify-between">
+                  <dt className="font-semibold text-warm">
+                    Descuento ({(compraVista.descuentoPct / 100).toFixed(1)}%)
+                  </dt>
+                  <dd className="font-mono text-ink">
+                    −{formatoDinero(compraVista.descuentoMonto)}
+                  </dd>
+                </div>
+              )}
+              {compraVista.recargoMonto > 0 && (
+                <div className="flex justify-between">
+                  <dt className="font-semibold text-warm">Recargo</dt>
+                  <dd className="font-mono text-ink">
+                    +{formatoDinero(compraVista.recargoMonto)}
+                  </dd>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <dt className="font-semibold text-warm">I.V.A.</dt>
+                <dd className="font-mono font-semibold text-ink">
+                  {formatoDinero(compraVista.ivaMonto)}
+                </dd>
+              </div>
+              <div className="flex items-baseline justify-between border-t border-line-strong pt-2 text-ink">
+                <dt className="text-[12px] font-bold uppercase">Total USD</dt>
+                <dd className="font-display text-xl font-bold">
+                  {formatoDinero(compraVista.total)}
+                </dd>
+              </div>
+              {compraVista.tasaCambio > 0 && (
+                <div className="flex items-baseline justify-between text-cyan-edge">
+                  <dt className="text-[12px] font-bold uppercase">Total Bs</dt>
+                  <dd className="font-mono text-base font-bold">
+                    {formatoBs(compraVista.montoBs)}
+                  </dd>
+                </div>
+              )}
+            </dl>
+          </section>
+        </div>
+      </div>
+    );
+  }
+
+  /* ───────────────────── FORMULARIO DE REGISTRO / EDICIÓN ───────────────────── */
+  const empCap = capProd ? textoEmpaque(capProd) : null;
+  const provNombreMostrado = provSel?.nombre ?? edicion?.proveedorNombre ?? "";
+  const provRifMostrado = provSel?.rif ?? edicion?.proveedorRif ?? null;
+  const filasVaciasRelleno = Math.max(0, 4 - renglones.length);
+
+  return (
+    <div className="pb-12">
+      {barraNavegacion}
+
+      {/* Selector de pasos SOLO móvil (< lg) */}
+      <nav
+        aria-label="Pasos"
+        className="mb-3 grid grid-cols-3 gap-1.5 rounded-[10px] border border-line-strong bg-card p-1 shadow-card lg:hidden"
+      >
+        {(
+          [
+            { n: 1, t: "1. Factura" },
+            { n: 2, t: `2. Detalle (${renglones.length})` },
+            { n: 3, t: "3. Pago" },
+          ] as const
+        ).map((item) => (
+          <button
+            key={item.n}
+            type="button"
+            onClick={() => {
+              if (item.n === 2) irAPaso2();
+              else if (item.n === 3) irAPaso3();
+              else setPaso(1);
+            }}
+            className={`h-9 rounded-md text-[12px] font-bold transition-colors ${
+              paso === item.n ? "bg-ink text-white" : "text-ink hover:bg-canvas"
+            }`}
+          >
+            {item.t}
+          </button>
+        ))}
+      </nav>
+
+      {/* ═══════════════ SECCIÓN 1: ENCABEZADO DE FACTURA ═══════════════ */}
+      <section
+        className={`rounded-[10px] border border-line-strong bg-card p-3.5 shadow-card ${
+          paso === 1 ? "block" : "hidden lg:block"
+        }`}
+      >
+        {/* Fila 1: Datos de documento */}
+        <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-[118px_1fr_140px_110px_115px_1fr_115px]">
+          <div>
+            <label className={lbl}>Correlativo</label>
+            <input value={numero} readOnly className={`${campo} font-mono font-bold`} />
+          </div>
+
+          <div>
+            <label htmlFor="c-nfact" className={lbl}>
+              N° Factura
+            </label>
+            <input
+              id="c-nfact"
+              value={numeroFactura}
+              onChange={(e) => setNumeroFactura(e.target.value)}
+              placeholder="00012345"
+              className={`${campo} font-mono`}
+            />
+          </div>
+
+          <div>
+            <label htmlFor="c-fecha" className={lbl}>
+              Fecha
+            </label>
+            <div className="relative flex items-center">
+              <input
+                id="c-fecha"
+                value={fechaTexto}
+                onChange={(e) => setFechaTexto(e.target.value)}
+                onDoubleClick={abrirCalendario}
+                placeholder="DD/MM/AAAA"
+                className={`${campo} pr-9 font-mono`}
+              />
+              <input
+                ref={fechaNativeRef}
+                type="date"
+                value={dmyAIso(fechaTexto)}
+                onChange={(e) => {
+                  if (e.target.value) setFechaTexto(isoADmy(e.target.value));
+                }}
+                tabIndex={-1}
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2 h-0 w-0 opacity-0"
+              />
+              <button
+                type="button"
+                onClick={abrirCalendario}
+                aria-label="Calendario"
+                className="absolute right-1.5 flex h-7 w-7 items-center justify-center rounded text-ink hover:bg-canvas"
+              >
+                <Calendar size={14} />
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <label className={lbl}>Registro</label>
+            <input value={fechaRegistroTexto} readOnly className={`${campo} font-mono`} />
+          </div>
+
+          <div>
+            <label htmlFor="c-cond" className={lbl}>
+              Condición
+            </label>
+            <select
+              id="c-cond"
+              value={condicionPago}
+              onChange={(e) => setCondicionPago(e.target.value as "contado" | "credito")}
+              className={campo}
+            >
+              <option value="contado">Contado</option>
+              <option value="credito">Crédito</option>
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="c-alm" className={lbl}>
+              Almacén
+            </label>
+            <select
+              id="c-alm"
+              value={almacenId}
+              onChange={(e) => {
+                setAlmacenId(e.target.value);
+                setCapAlmacenId(e.target.value);
+              }}
+              className={campo}
+            >
+              {almacenes.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.nombre}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="col-span-2 lg:col-span-1">
+            <label htmlFor="c-tasa" className={lbl}>
+              Tasa Bs/$
+            </label>
+            <input
+              id="c-tasa"
+              inputMode="decimal"
+              value={tasaCambioTexto}
+              onChange={(e) => setTasaCambioTexto(e.target.value)}
+              placeholder="0,00"
+              className={`${campo} font-mono`}
+            />
+          </div>
+        </div>
+
+        {/* Fila 2: Proveedor (código + auto-relleno) + Nota */}
+        <div className="mt-2.5 grid grid-cols-1 gap-2.5 lg:grid-cols-[170px_1fr_250px]">
+          <div>
+            <label htmlFor="c-prov-cod" className={lbl}>
+              Cód. Proveedor
+            </label>
+            <div className="flex gap-1">
+              <input
+                ref={codigoProvRef}
+                id="c-prov-cod"
+                value={codigoProvInput}
+                onChange={(e) => {
+                  setCodigoProvInput(e.target.value);
+                  setErrorProv("");
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    aplicarProveedorPorCodigo(codigoProvInput);
+                  }
+                }}
+                onBlur={() => {
+                  if (
+                    codigoProvInput.trim() &&
+                    codigoProvInput.trim().toUpperCase() !== provSel?.codigo.toUpperCase()
+                  ) {
+                    aplicarProveedorPorCodigo(codigoProvInput);
+                  }
+                }}
+                placeholder="PROV-001"
+                className={`${campo} font-mono uppercase`}
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  setQProv("");
+                  setCreandoProv(false);
+                  setModalProvAbierto(true);
+                }}
+                aria-label="Buscar proveedor"
+                className="flex h-11 w-10 shrink-0 items-center justify-center rounded-md border border-cyan-edge bg-cyan text-white lg:h-9 lg:w-9"
+              >
+                <Search size={15} />
+              </button>
+            </div>
+            {errorProv && (
+              <p className="mt-1 text-[11.5px] font-medium text-ink">{errorProv}</p>
+            )}
+          </div>
+
+          <div>
+            <span className={lbl}>Proveedor</span>
+            <div className="flex min-h-[44px] flex-wrap items-center justify-between gap-2 rounded-md border border-line-strong bg-canvas px-3 py-1.5 text-[13px] lg:min-h-[36px]">
+              {provNombreMostrado ? (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+                  <span className="font-bold text-ink">{provNombreMostrado}</span>
+                  {provRifMostrado && (
+                    <span className="font-mono text-[12px] text-warm">
+                      RIF: {provRifMostrado}
+                    </span>
+                  )}
+                  {provSel?.telefono && (
+                    <span className="text-[12px] text-warm">Tel: {provSel.telefono}</span>
+                  )}
+                  {provSel?.direccion && (
+                    <span className="hidden text-[12px] text-warm xl:inline">
+                      {provSel.direccion}
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQProv("");
+                    setCreandoProv(false);
+                    setModalProvAbierto(true);
+                  }}
+                  className="text-left text-[13px] text-warm hover:text-ink"
+                >
+                  Seleccionar proveedor…
+                </button>
+              )}
+              {provSel && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProvSel(null);
+                    setCodigoProvInput("");
+                  }}
+                  aria-label="Quitar proveedor"
+                  className="text-warm hover:text-ink"
+                >
+                  <X size={14} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor="c-nota" className={lbl}>
+              Nota
+            </label>
+            <input
+              id="c-nota"
+              value={descripcion}
+              onChange={(e) => setDescripcion(e.target.value)}
+              placeholder="Opcional"
+              className={campo}
+            />
+          </div>
+        </div>
+
+        {/* Botón continuar (solo móvil) */}
+        <div className="mt-3 lg:hidden">
+          {errorGeneral && paso === 1 && (
+            <p role="alert" className="mb-2 rounded-md border border-line-strong bg-canvas px-3 py-2 text-[12.5px] font-medium text-ink">
+              {errorGeneral}
+            </p>
+          )}
+          <button
+            type="button"
+            onClick={irAPaso2}
+            className="flex h-11 w-full items-center justify-center gap-2 rounded-full border border-cyan-edge bg-cyan text-[14px] font-semibold text-white"
+          >
+            Siguiente: Productos
+            <ArrowRight size={16} />
+          </button>
+        </div>
+      </section>
+
+      {/* ═══════════════ SECCIÓN 2A: TABLA INLINE DE RENGLONES (PC lg+) ═══════════════ */}
+      <section className="mt-3 hidden overflow-hidden rounded-[10px] border border-line-strong bg-card shadow-card lg:block">
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-left text-[12.5px]">
+            <thead className="border-b border-line-strong bg-canvas text-[11px] font-bold uppercase tracking-[0.04em] text-ink">
+              <tr>
+                <th className="w-10 border-r border-line px-2 py-2 text-center">Reng</th>
+                <th className="w-36 border-r border-line px-2 py-2">Código</th>
+                <th className="min-w-[200px] border-r border-line px-2 py-2">Descripción</th>
+                <th className="w-28 border-r border-line px-2 py-2">Almacén</th>
+                <th className="w-20 border-r border-line px-2 py-2 text-right">Cant.</th>
+                <th className="w-32 border-r border-line px-2 py-2">Magnitud</th>
+                <th className="w-24 border-r border-line px-2 py-2 text-right text-cyan-edge">Neto</th>
+                <th className="w-28 border-r border-line px-2 py-2 text-right">Costo $</th>
+                <th className="w-16 border-r border-line px-2 py-2 text-right">% Desc</th>
+                <th className="w-20 border-r border-line px-2 py-2 text-center">I.V.A.</th>
+                <th className="w-24 border-r border-line px-2 py-2 text-right">Total $</th>
+                <th className="w-10 px-1 py-2 text-center"></th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {/* Renglones agregados (editables inline) */}
+              {renglones.map((r, idx) => {
+                const c = calcularRenglon(r, descGlobalPct);
+                const emp = textoEmpaque(r.producto);
+                const unidadBase = r.producto.medida === "peso" ? "kg" : "und";
+                return (
+                  <tr key={r.uid} className="bg-card hover:bg-canvas/50">
+                    <td className="border-r border-line px-2 py-1.5 text-center font-mono text-[12px] font-semibold text-warm">
+                      {idx + 1}
+                    </td>
+                    <td className="border-r border-line px-2 py-1.5 font-mono text-[12px] font-bold text-ink">
+                      {r.producto.codigo}
+                    </td>
+                    <td className="border-r border-line px-2 py-1.5 font-medium text-ink">
+                      {r.producto.nombre}
+                    </td>
+                    <td className="border-r border-line px-1.5 py-1">
+                      <select
+                        value={r.almacenId}
+                        onChange={(e) =>
+                          actualizarRenglon(r.uid, { almacenId: e.target.value })
+                        }
+                        className={celdaInput}
+                      >
+                        {almacenes.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            {a.nombre}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td className="border-r border-line px-1.5 py-1">
+                      <input
+                        inputMode="decimal"
+                        value={r.cantidadTexto}
+                        onChange={(e) =>
+                          actualizarRenglon(r.uid, { cantidadTexto: e.target.value })
+                        }
+                        className={`${celdaInput} text-right font-mono`}
+                      />
+                    </td>
+                    <td className="border-r border-line px-1.5 py-1">
+                      {emp ? (
+                        <select
+                          value={r.enEmpaques ? "emp" : "base"}
+                          onChange={(e) => {
+                            const usarEmp = e.target.value === "emp";
+                            actualizarRenglon(r.uid, {
+                              enEmpaques: usarEmp,
+                              costoEsPorEmpaque: usarEmp ? r.costoEsPorEmpaque : false,
+                            });
+                          }}
+                          className={celdaInput}
+                        >
+                          <option value="base">{unidadBase}</option>
+                          <option value="emp">{emp}</option>
+                        </select>
+                      ) : (
+                        <span className="px-1.5 text-[12px] font-medium text-ink">
+                          {unidadBase}
+                        </span>
+                      )}
+                    </td>
+                    <td className="border-r border-line px-2 py-1.5 text-right font-mono text-[12px] font-semibold text-cyan-edge">
+                      {formatoCantidad(c.cantidadBase, r.producto.medida)}
+                    </td>
+                    <td className="border-r border-line px-1.5 py-1">
+                      <div className="flex items-center gap-1">
+                        <input
+                          inputMode="decimal"
+                          value={r.costoTexto}
+                          onChange={(e) =>
+                            actualizarRenglon(r.uid, { costoTexto: e.target.value })
+                          }
+                          className={`${celdaInput} text-right font-mono`}
+                        />
+                        {r.enEmpaques && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              actualizarRenglon(r.uid, {
+                                costoEsPorEmpaque: !r.costoEsPorEmpaque,
+                              })
+                            }
+                            title={
+                              r.costoEsPorEmpaque
+                                ? "Costo por empaque (clic para cambiar a unitario)"
+                                : "Costo unitario (clic para cambiar a empaque)"
+                            }
+                            className={`h-8 shrink-0 rounded border px-1 text-[10px] font-bold ${
+                              r.costoEsPorEmpaque
+                                ? "border-cyan-edge bg-wash text-ink"
+                                : "border-line-strong bg-canvas text-warm"
+                            }`}
+                          >
+                            {r.costoEsPorEmpaque ? "bto" : unidadBase}
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                    <td className="border-r border-line px-1.5 py-1">
+                      <input
+                        inputMode="decimal"
+                        value={r.descuentoPctTexto}
+                        onChange={(e) =>
+                          actualizarRenglon(r.uid, { descuentoPctTexto: e.target.value })
+                        }
+                        placeholder="0"
+                        className={`${celdaInput} text-right font-mono`}
+                      />
+                    </td>
+                    <td className="border-r border-line px-1.5 py-1">
+                      <select
+                        value={r.ivaPct}
+                        onChange={(e) =>
+                          actualizarRenglon(r.uid, { ivaPct: Number(e.target.value) })
+                        }
+                        className={celdaInput}
+                      >
+                        <option value={1600}>16%</option>
+                        <option value={0}>Ex.</option>
+                      </select>
+                    </td>
+                    <td className="border-r border-line px-2 py-1.5 text-right font-mono font-bold text-ink">
+                      {formatoDinero(c.neto)}
+                    </td>
+                    <td className="px-1 py-1 text-center">
+                      <button
+                        type="button"
+                        onClick={() => quitarRenglon(r.uid)}
+                        aria-label="Quitar renglón"
+                        className="inline-flex h-7 w-7 items-center justify-center rounded text-warm hover:bg-canvas hover:text-ink"
+                      >
+                        <X size={14} />
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {/* FILA ACTIVA DE CAPTURA INLINE (ESTILO PROFIT PLUS) */}
+              <tr className="bg-wash/25">
+                <td className="border-r border-line px-2 py-1.5 text-center font-mono text-[12px] font-bold text-cyan-edge">
+                  {renglones.length + 1}
+                </td>
+                <td className="border-r border-line px-1.5 py-1.5">
+                  <div className="flex items-center gap-1">
                     <input
-                      value={codigoProvInput}
+                      ref={codigoRefDesktop}
+                      value={capCodigo}
                       onChange={(e) => {
-                        setCodigoProvInput(e.target.value);
-                        if (errorProv) setErrorProv("");
+                        setCapCodigo(e.target.value);
+                        setErrorCap("");
+                        if (capProd && e.target.value.trim().toUpperCase() !== capProd.codigo.toUpperCase()) {
+                          setCapProd(null);
+                        }
                       }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter") {
                           e.preventDefault();
-                          aplicarProveedorPorCodigo(codigoProvInput);
+                          manejarEnterCodigo();
+                        } else if (e.key === "F2") {
+                          e.preventDefault();
+                          setQBuscador("");
+                          setBuscadorAbierto(true);
                         }
                       }}
-                      onBlur={() => {
-                        if (
-                          codigoProvInput.trim() &&
-                          codigoProvInput.trim().toUpperCase() !== provSel?.codigo
-                        ) {
-                          aplicarProveedorPorCodigo(codigoProvInput);
-                        }
-                      }}
-                      placeholder="PROV-01"
-                      className="h-10 flex-1 rounded-md border border-line-strong bg-card px-3 font-mono text-[14px] uppercase text-ink outline-none focus:ring-2 focus:ring-cyan placeholder:font-sans placeholder:normal-case placeholder:text-warm"
+                      placeholder="Código"
+                      className={`${celdaInput} font-mono uppercase`}
                     />
                     <button
                       type="button"
                       onClick={() => {
-                        setQProv("");
-                        setCreandoProv(false);
-                        setModalProvAbierto(true);
+                        setQBuscador("");
+                        setBuscadorAbierto(true);
                       }}
-                      className="flex h-10 shrink-0 items-center gap-1 rounded-md border border-cyan-edge bg-cyan px-3 text-[12.5px] font-medium text-white"
+                      aria-label="Buscar producto"
+                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-cyan-edge bg-cyan text-white"
                     >
-                      <Search size={15} />
-                      <span className="lg:hidden">Buscar</span>
+                      <Search size={14} />
                     </button>
                   </div>
-                </div>
-
-                <div className="lg:col-span-4">
-                  <span className="mb-1 hidden text-[11.5px] text-warm lg:block">
-                    Empresa autocompletada
-                  </span>
-                  {provSel ? (
-                    <div className="flex min-h-10 items-center justify-between gap-2 rounded-md border border-line bg-canvas px-3 py-1.5">
-                      <div className="min-w-0">
-                        <p className="truncate text-[13px] font-medium text-ink">
-                          {provSel.nombre}
-                        </p>
-                        <p className="truncate text-[11.5px] text-warm">
-                          {provSel.rif ? `RIF: ${provSel.rif}` : "Sin RIF"}
-                          {provSel.telefono ? ` · ${provSel.telefono}` : ""}
-                          {provSel.direccion ? ` · ${provSel.direccion}` : ""}
-                        </p>
-                      </div>
+                </td>
+                <td className="border-r border-line px-2 py-1.5">
+                  {capProd ? (
+                    <span className="font-semibold text-ink">{capProd.nombre}</span>
+                  ) : (
+                    <span className="text-[12px] text-warm">—</span>
+                  )}
+                </td>
+                <td className="border-r border-line px-1.5 py-1.5">
+                  <select
+                    value={capAlmacenId}
+                    onChange={(e) => setCapAlmacenId(e.target.value)}
+                    disabled={!capProd}
+                    className={`${celdaInput} disabled:bg-canvas disabled:text-warm`}
+                  >
+                    {almacenes.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.nombre}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+                <td className="border-r border-line px-1.5 py-1.5">
+                  <input
+                    ref={cantidadRefDesktop}
+                    inputMode="decimal"
+                    value={capCantidad}
+                    onChange={(e) => setCapCantidad(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        costoRefDesktop.current?.focus();
+                        costoRefDesktop.current?.select();
+                      }
+                    }}
+                    disabled={!capProd}
+                    placeholder="0"
+                    className={`${celdaInput} text-right font-mono disabled:bg-canvas`}
+                  />
+                </td>
+                <td className="border-r border-line px-1.5 py-1.5">
+                  {capProd ? (
+                    empCap ? (
+                      <select
+                        value={capEnEmpaques ? "emp" : "base"}
+                        onChange={(e) => {
+                          const usarEmp = e.target.value === "emp";
+                          setCapEnEmpaques(usarEmp);
+                          if (!usarEmp) setCapCostoPorEmpaque(false);
+                        }}
+                        className={celdaInput}
+                      >
+                        <option value="base">
+                          {capProd.medida === "peso" ? "kg" : "und"}
+                        </option>
+                        <option value="emp">{empCap}</option>
+                      </select>
+                    ) : (
+                      <span className="px-1.5 text-[12px] font-semibold text-ink">
+                        {capProd.medida === "peso" ? "kg" : "und"}
+                      </span>
+                    )
+                  ) : (
+                    <span className="px-1.5 text-[12px] text-warm">—</span>
+                  )}
+                </td>
+                <td className="border-r border-line px-2 py-1.5 text-right font-mono text-[12px] font-semibold text-cyan-edge">
+                  {capProd && previewCaptura
+                    ? formatoCantidad(previewCaptura.cantidadBase, capProd.medida)
+                    : "—"}
+                </td>
+                <td className="border-r border-line px-1.5 py-1.5">
+                  <div className="flex items-center gap-1">
+                    <input
+                      ref={costoRefDesktop}
+                      inputMode="decimal"
+                      value={capCosto}
+                      onChange={(e) => setCapCosto(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          agregarRenglonDesdeCaptura();
+                        }
+                      }}
+                      disabled={!capProd}
+                      placeholder="0,00"
+                      className={`${celdaInput} text-right font-mono disabled:bg-canvas`}
+                    />
+                    {capProd && capEnEmpaques && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setProvSel(null);
-                          setCodigoProvInput("");
-                        }}
-                        aria-label="Quitar proveedor"
-                        className="shrink-0 text-ash hover:text-ink"
+                        onClick={() => setCapCostoPorEmpaque((v) => !v)}
+                        title={
+                          capCostoPorEmpaque
+                            ? "Costo por empaque"
+                            : "Costo unitario"
+                        }
+                        className={`h-8 shrink-0 rounded border px-1 text-[10px] font-bold ${
+                          capCostoPorEmpaque
+                            ? "border-cyan-edge bg-wash text-ink"
+                            : "border-line-strong bg-canvas text-warm"
+                        }`}
                       >
-                        <X size={14} />
+                        {capCostoPorEmpaque
+                          ? "bto"
+                          : capProd.medida === "peso"
+                            ? "kg"
+                            : "und"}
                       </button>
-                    </div>
-                  ) : (
-                    <div className="flex h-10 items-center rounded-md border border-dashed border-line-strong bg-canvas/60 px-3 text-[12px] text-ash">
-                      Escribe código + Enter o busca con la lupa
-                    </div>
-                  )}
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="lg:col-span-4">
-                  <label className="mb-1 block text-[11.5px] text-warm">Proveedor</label>
+                    )}
+                  </div>
+                </td>
+                <td className="border-r border-line px-1.5 py-1.5">
                   <input
-                    value={proveedorNombreManual}
-                    onChange={(e) => {
-                      setProveedorNombreManual(e.target.value);
-                      setProvSel(null);
+                    inputMode="decimal"
+                    value={capDescPct}
+                    onChange={(e) => setCapDescPct(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        agregarRenglonDesdeCaptura();
+                      }
                     }}
-                    placeholder="Nombre o razón social"
-                    className={campoCompacto}
+                    disabled={!capProd}
+                    placeholder="0"
+                    className={`${celdaInput} text-right font-mono disabled:bg-canvas`}
                   />
-                </div>
-                <div className="lg:col-span-3">
-                  <label className="mb-1 block text-[11.5px] text-warm">RIF (opcional)</label>
-                  <input
-                    value={proveedorRifManual}
-                    onChange={(e) => setProveedorRifManual(e.target.value)}
-                    placeholder="J-40574145-7"
-                    className={`${campoCompacto} uppercase`}
-                  />
-                </div>
-              </>
-            )}
-
-            <div className="lg:col-span-2">
-              <span className="mb-1 block text-[11.5px] text-warm">Condición</span>
-              <div className="grid h-10 grid-cols-2 rounded-md border border-line bg-canvas p-0.5 text-[12px] font-medium">
-                <button
-                  type="button"
-                  onClick={() => setCondicionPago("contado")}
-                  className={`rounded ${
-                    condicionPago === "contado" ? "bg-soot text-white" : "text-warm"
-                  }`}
-                >
-                  Contado
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCondicionPago("credito")}
-                  className={`rounded ${
-                    condicionPago === "credito" ? "bg-soot text-white" : "text-warm"
-                  }`}
-                >
-                  Crédito
-                </button>
-              </div>
-            </div>
-
-            <div className="lg:col-span-3">
-              <label htmlFor="in-nota-enc" className="mb-1 block text-[11.5px] text-warm">
-                Nota de factura <span className="text-ash">(opcional)</span>
-              </label>
-              <input
-                id="in-nota-enc"
-                value={descripcion}
-                onChange={(e) => setDescripcion(e.target.value)}
-                placeholder="Observaciones..."
-                className={campoCompacto}
-              />
-            </div>
-          </div>
-
-          {errorProv && <p className="mt-2 text-[12px] text-ink">{errorProv}</p>}
-        </section>
-
-        {errorGeneral && (
-          <p role="alert" className="rounded-md border border-line-strong bg-card px-3 py-2 text-[13px] text-ink lg:hidden">
-            {errorGeneral}
-          </p>
-        )}
-
-        <button
-          type="button"
-          onClick={irAPaso2}
-          className="flex h-[50px] w-full items-center justify-center gap-2 rounded-full border border-cyan-edge bg-cyan font-medium text-white shadow-card lg:hidden"
-        >
-          Siguiente: Agregar productos
-          <ArrowRight size={17} />
-        </button>
-      </div>
-
-      {/* ================================================================ */}
-      {/* SECCIÓN 2: CAPTURA RÁPIDA (1 RENGLÓN EN PC) + LISTA DE ARTÍCULOS */}
-      {/* ================================================================ */}
-      <div className={paso === 2 ? "space-y-3" : "hidden space-y-3 lg:block"}>
-        <div className="flex items-baseline justify-between gap-2 lg:hidden">
-          <h2 className="font-display text-2xl tracking-[-0.02em] text-ink">
-            Agregar productos
-          </h2>
-          <span className="truncate text-[12px] text-warm">{nombreProvResumen}</span>
-        </div>
-
-        {/* CUADRO CAPTURA RÁPIDA + TABLA DE RENGLONES (unificada estilo Profit Plus en PC) */}
-        <section className="rounded-[12px] border-2 border-cyan/50 bg-card p-3.5 shadow-card lg:p-4">
-          <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ink">
-              2 · Captura rápida (1 renglón · foco automático)
-            </p>
-            <span className="hidden text-[11.5px] text-ash lg:inline">
-              Código + Enter → Cantidad → Costo + Enter (regresa a Código)
-            </span>
-          </div>
-
-          {/* 1 RENGLÓN HORIZONTAL EN PC (grid-cols-12) / 2 FILAS EN MÓVIL */}
-          <div className="mt-2.5 grid grid-cols-12 items-end gap-2">
-            {/* Código + Lupa */}
-            <div className="col-span-8 lg:col-span-2">
-              <label htmlFor="cap-codigo" className="mb-1 block text-[11px] text-warm">
-                Código
-              </label>
-              <div className="flex gap-1.5">
-                <input
-                  id="cap-codigo"
-                  ref={codigoRef}
-                  value={capCodigo}
-                  onChange={(e) => {
-                    setCapCodigo(e.target.value);
-                    if (errorCap) setErrorCap("");
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter") {
-                      e.preventDefault();
-                      manejarEnterCodigo();
-                    }
-                  }}
-                  placeholder="HAR-01"
-                  className="h-10 w-full rounded-md border border-line-strong bg-card px-2.5 font-mono text-[14px] uppercase text-ink outline-none focus:ring-2 focus:ring-cyan"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQBuscador("");
-                    setBuscadorAbierto(true);
-                  }}
-                  aria-label="Buscar producto con lupa"
-                  className="grid size-10 shrink-0 place-items-center rounded-md border border-cyan-edge bg-cyan text-white"
-                >
-                  <Search size={16} />
-                </button>
-              </div>
-            </div>
-
-            {/* Cantidad (en móvil a la derecha del código; en PC col 5) */}
-            <div className="col-span-4 lg:order-3 lg:col-span-1">
-              <label htmlFor="cap-cantidad" className="mb-1 block text-[11px] text-warm">
-                Cantidad
-              </label>
-              <input
-                id="cap-cantidad"
-                ref={cantidadRef}
-                inputMode="decimal"
-                value={capCantidad}
-                onChange={(e) => setCapCantidad(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    costoRef.current?.focus();
-                    costoRef.current?.select();
-                  }
-                }}
-                placeholder="0"
-                className="h-10 w-full rounded-md border border-line-strong bg-card px-2.5 text-[14px] font-semibold text-ink outline-none focus:ring-2 focus:ring-cyan"
-              />
-            </div>
-
-            {/* Producto detectado */}
-            <div className="col-span-12 lg:order-2 lg:col-span-3">
-              <span className="mb-1 hidden text-[11px] text-warm lg:block">Producto</span>
-              <div className="flex h-10 items-center truncate rounded-md border border-line bg-canvas/80 px-2.5 text-[12.5px] font-medium text-ink">
-                <span className="truncate">
-                  {capProd
-                    ? `${capProd.nombre} (Stock: ${formatoCantidad(capProd.stockTotal, capProd.medida)})`
-                    : "Escribe código + Enter o busca con 🔍"}
-                </span>
-              </div>
-            </div>
-
-            {/* Magnitud */}
-            <div className="col-span-5 lg:order-4 lg:col-span-2">
-              <label htmlFor="cap-magnitud" className="mb-1 block text-[11px] text-warm">
-                Magnitud
-              </label>
-              <select
-                id="cap-magnitud"
-                disabled={!capProd}
-                value={capEnEmpaques ? "bulto" : "base"}
-                onChange={(e) => {
-                  const esBulto = e.target.value === "bulto";
-                  setCapEnEmpaques(esBulto);
-                  setCapCostoPorEmpaque(esBulto);
-                }}
-                className="h-10 w-full rounded-md border border-line-strong bg-card px-2 text-[13px] font-medium text-ink outline-none disabled:bg-canvas disabled:text-ash"
-              >
-                <option value="base">
-                  {capProd?.medida === "peso" ? "Kilos (kg)" : "Unidades (und)"}
-                </option>
-                {capProd?.empaqueFactor && capProd.empaqueFactor > 0 && (
-                  <option value="bulto">
-                    {capProd.empaqueNombre || "Bulto"} (×{deMilesimas(capProd.empaqueFactor)})
-                  </option>
-                )}
-              </select>
-            </div>
-
-            {/* Columna NETO (equivalente en unidades/kg) */}
-            <div className="col-span-3 lg:order-5 lg:col-span-1">
-              <span className="mb-1 block text-[11px] font-medium text-cyan-edge">Neto</span>
-              <div className="flex h-10 items-center justify-center rounded-md bg-wash/75 px-1.5 text-center text-[12px] font-semibold text-ink">
-                {capProd && previewCaptura && previewCaptura.netoBase > 0
-                  ? formatoCantidad(previewCaptura.netoBase, capProd.medida)
-                  : "—"}
-              </div>
-            </div>
-
-            {/* Costo $ */}
-            <div className="col-span-4 lg:order-6 lg:col-span-1">
-              <div className="mb-1 flex items-center justify-between">
-                <label htmlFor="cap-costo" className="text-[11px] text-warm">
-                  Costo $
-                </label>
-                {capProd && capEnEmpaques && (
+                </td>
+                <td className="border-r border-line px-1.5 py-1.5">
+                  <select
+                    value={capIvaPct}
+                    onChange={(e) => setCapIvaPct(Number(e.target.value))}
+                    disabled={!capProd}
+                    className={`${celdaInput} disabled:bg-canvas`}
+                  >
+                    <option value={1600}>16%</option>
+                    <option value={0}>Ex.</option>
+                  </select>
+                </td>
+                <td className="border-r border-line px-2 py-1.5 text-right font-mono font-bold text-ink">
+                  {capProd && previewCaptura
+                    ? formatoDinero(previewCaptura.neto)
+                    : "—"}
+                </td>
+                <td className="px-1 py-1.5 text-center">
                   <button
                     type="button"
-                    onClick={() => setCapCostoPorEmpaque(!capCostoPorEmpaque)}
-                    className="text-[10px] font-medium text-cyan-edge"
+                    onClick={agregarRenglonDesdeCaptura}
+                    disabled={!capProd}
+                    title="Agregar renglón (Enter)"
+                    className="inline-flex h-8 w-8 items-center justify-center rounded border border-cyan-edge bg-cyan text-white disabled:opacity-40"
                   >
-                    /{capCostoPorEmpaque ? "bto" : capProd.medida === "peso" ? "kg" : "und"}
+                    <Plus size={15} />
                   </button>
-                )}
-              </div>
-              <input
-                id="cap-costo"
-                ref={costoRef}
-                inputMode="decimal"
-                value={capCosto}
-                onChange={(e) => setCapCosto(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter") {
-                    e.preventDefault();
-                    agregarRenglonDesdeCaptura();
-                  }
-                }}
-                placeholder="0,00"
-                className={campoCompacto}
-              />
-            </div>
+                </td>
+              </tr>
 
-            {/* IVA + Botón Agregar */}
-            <div className="col-span-12 flex items-center gap-1.5 lg:order-7 lg:col-span-2">
-              <button
-                type="button"
-                onClick={() => setCapIvaPct(capIvaPct === 1600 ? 0 : 1600)}
-                className={`h-10 shrink-0 rounded-md px-2.5 text-[12px] font-medium ${
-                  capIvaPct === 1600
-                    ? "bg-wash text-cyan-edge"
-                    : "border border-line bg-canvas text-warm"
-                }`}
-              >
-                {capIvaPct === 1600 ? "16%" : "0%"}
-              </button>
+              {/* Filas de cuadrícula vacías estilo Profit Plus */}
+              {Array.from({ length: filasVaciasRelleno }).map((_, i) => (
+                <tr key={`empty-${i}`} className="h-9 bg-card">
+                  <td className="border-r border-line px-2 text-center font-mono text-[11px] text-line-strong">
+                    {renglones.length + 2 + i}
+                  </td>
+                  <td className="border-r border-line" />
+                  <td className="border-r border-line" />
+                  <td className="border-r border-line" />
+                  <td className="border-r border-line" />
+                  <td className="border-r border-line" />
+                  <td className="border-r border-line" />
+                  <td className="border-r border-line" />
+                  <td className="border-r border-line" />
+                  <td className="border-r border-line" />
+                  <td className="border-r border-line" />
+                  <td />
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        {errorCap && (
+          <div className="border-t border-line-strong bg-canvas px-3 py-1.5 text-[12px] font-semibold text-ink">
+            {errorCap}
+          </div>
+        )}
+      </section>
+
+      {/* ═══════════════ SECCIÓN 2B: PRODUCTOS EN MÓVIL (< lg) ═══════════════ */}
+      <div className={`space-y-3 lg:hidden ${paso === 2 ? "block" : "hidden"}`}>
+        <section className="rounded-[10px] border border-line-strong bg-card p-3.5 shadow-card">
+          <div className="flex gap-1.5">
+            <input
+              ref={codigoRefMobile}
+              value={capCodigo}
+              onChange={(e) => {
+                setCapCodigo(e.target.value);
+                setErrorCap("");
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  manejarEnterCodigo();
+                }
+              }}
+              placeholder="Código producto"
+              className={`${campo} font-mono uppercase`}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setQBuscador("");
+                setBuscadorAbierto(true);
+              }}
+              aria-label="Buscar producto"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md border border-cyan-edge bg-cyan text-white"
+            >
+              <Search size={17} />
+            </button>
+          </div>
+
+          {capProd && (
+            <div className="mt-2.5 space-y-2.5 border-t border-line pt-2.5">
+              <div className="flex items-center justify-between">
+                <p className="font-bold text-ink">{capProd.nombre}</p>
+                <span className="font-mono text-[12px] text-warm">{capProd.codigo}</span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className={lbl}>Cantidad</label>
+                  <input
+                    ref={cantidadRefMobile}
+                    inputMode="decimal"
+                    value={capCantidad}
+                    onChange={(e) => setCapCantidad(e.target.value)}
+                    className={`${campo} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className={lbl}>Magnitud</label>
+                  {empCap ? (
+                    <select
+                      value={capEnEmpaques ? "emp" : "base"}
+                      onChange={(e) => setCapEnEmpaques(e.target.value === "emp")}
+                      className={campo}
+                    >
+                      <option value="base">
+                        {capProd.medida === "peso" ? "kg" : "und"}
+                      </option>
+                      <option value="emp">{empCap}</option>
+                    </select>
+                  ) : (
+                    <input
+                      readOnly
+                      value={capProd.medida === "peso" ? "kg" : "und"}
+                      className={campo}
+                    />
+                  )}
+                </div>
+                <div>
+                  <label className={lbl}>Costo $</label>
+                  <input
+                    ref={costoRefMobile}
+                    inputMode="decimal"
+                    value={capCosto}
+                    onChange={(e) => setCapCosto(e.target.value)}
+                    placeholder="0,00"
+                    className={`${campo} font-mono`}
+                  />
+                </div>
+                <div>
+                  <label className={lbl}>I.V.A.</label>
+                  <select
+                    value={capIvaPct}
+                    onChange={(e) => setCapIvaPct(Number(e.target.value))}
+                    className={campo}
+                  >
+                    <option value={1600}>16%</option>
+                    <option value={0}>Exento</option>
+                  </select>
+                </div>
+              </div>
+
               <button
                 type="button"
                 onClick={agregarRenglonDesdeCaptura}
-                className="flex h-10 flex-1 items-center justify-center gap-1 rounded-full bg-soot px-3 text-[12.5px] font-medium text-white"
+                className="flex h-10 w-full items-center justify-center gap-1.5 rounded-full border border-cyan-edge bg-cyan text-[13.5px] font-semibold text-white"
               >
-                <Plus size={15} />
-                Agregar
+                <Plus size={16} />
+                Agregar renglón
               </button>
             </div>
-          </div>
+          )}
 
-          {/* Opciones secundarias del renglón (Desc% y Almacén) */}
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-[12px]">
-            <label className="inline-flex items-center gap-1.5 text-warm">
-              % Desc:
-              <input
-                inputMode="decimal"
-                value={capDescPct}
-                onChange={(e) => setCapDescPct(e.target.value)}
-                placeholder="0"
-                className="h-7 w-14 rounded border border-line bg-canvas px-2 text-center text-[12px] text-ink outline-none focus:bg-card focus:ring-1 focus:ring-cyan"
-              />
-            </label>
-            {almacenes.length > 1 && (
-              <label className="inline-flex items-center gap-1.5 text-warm">
-                Almacén:
-                <select
-                  value={capAlmacenId}
-                  onChange={(e) => setCapAlmacenId(e.target.value)}
-                  className="h-7 rounded border border-line bg-canvas px-2 text-[12px] text-ink outline-none"
-                >
-                  {almacenes.map((a) => (
-                    <option key={a.id} value={a.id}>
-                      {a.nombre}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
-            {errorCap && <span className="font-medium text-ink">{errorCap}</span>}
-          </div>
-
-          {/* TABLA ANCHA DE RENGLONES DENTRO DE LA MISMA SECCIÓN EN PC */}
-          <div className="mt-3 hidden border-t border-line pt-3 lg:block">
-            {renglones.length === 0 ? (
-              <p className="py-6 text-center text-[13px] text-ash">
-                Aún no hay productos en esta factura. Escribe un código arriba o toca 🔍 para agregar el primero.
-              </p>
-            ) : (
-              <table className="w-full text-left text-[13px]">
-                <thead className="border-b border-line bg-canvas text-[11px] uppercase tracking-[0.04em] text-ash">
-                  <tr>
-                    <th className="px-2.5 py-2 font-medium">#</th>
-                    <th className="px-2.5 py-2 font-medium">Código</th>
-                    <th className="px-2.5 py-2 font-medium">Producto</th>
-                    <th className="px-2.5 py-2 text-right font-medium">Ingresado</th>
-                    <th className="px-2.5 py-2 text-right font-medium text-cyan-edge">
-                      Neto (stock)
-                    </th>
-                    <th className="px-2.5 py-2 text-right font-medium">Costo u.</th>
-                    <th className="px-2.5 py-2 text-right font-medium">IVA</th>
-                    <th className="px-2.5 py-2 text-right font-medium">Subtotal $</th>
-                    <th className="px-2 py-2"></th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-line">
-                  {renglones.map((r, idx) => {
-                    const calc = calcularRenglon(r, descGlobalPct);
-                    const p = r.producto;
-                    const magTexto = r.enEmpaques
-                      ? `${r.cantidadTexto} ${(p.empaqueNombre || "bulto").toLowerCase()}s`
-                      : formatoCantidad(calc.cantidadBase, p.medida);
-                    return (
-                      <tr key={r.uid} className="hover:bg-canvas/60">
-                        <td className="px-2.5 py-2.5 text-ash">{idx + 1}</td>
-                        <td className="px-2.5 py-2.5 font-mono text-[12px] font-medium text-ink">
-                          {p.codigo}
-                        </td>
-                        <td className="px-2.5 py-2.5 font-medium text-ink">{p.nombre}</td>
-                        <td className="px-2.5 py-2.5 text-right text-warm">{magTexto}</td>
-                        <td className="px-2.5 py-2.5 text-right">
-                          <span className="rounded-full bg-wash/75 px-2.5 py-0.5 text-[12px] font-semibold text-ink">
-                            {formatoCantidad(calc.cantidadBase, p.medida)}
-                          </span>
-                        </td>
-                        <td className="px-2.5 py-2.5 text-right text-ink">
-                          {formatoDinero(calc.costoUnitario)}
-                        </td>
-                        <td className="px-2.5 py-2.5 text-right text-warm">
-                          {r.ivaPct > 0 ? "16%" : "0%"}
-                        </td>
-                        <td className="px-2.5 py-2.5 text-right font-semibold text-ink">
-                          {formatoDinero(calc.neto)}
-                        </td>
-                        <td className="px-2 py-2.5 text-right">
-                          <button
-                            type="button"
-                            onClick={() => quitarRenglon(r.uid)}
-                            aria-label={`Quitar ${p.nombre}`}
-                            className="text-ash hover:text-ink"
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
+          {errorCap && (
+            <p className="mt-2 text-[12px] font-semibold text-ink">{errorCap}</p>
+          )}
         </section>
 
-        {/* LISTA DE PRODUCTOS MÓVIL (< lg) */}
-        <section className="rounded-[12px] border border-line bg-card p-3.5 shadow-card lg:hidden">
-          <div className="flex items-center justify-between">
-            <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ash">
-              Productos en factura ({renglones.length})
-            </p>
-            <span className="text-[11px] text-ash">Neto = unidades al stock</span>
-          </div>
-
-          {renglones.length === 0 ? (
-            <div className="mt-2.5 rounded-[10px] border border-dashed border-line-strong bg-canvas px-4 py-6 text-center">
-              <Package size={20} className="mx-auto text-ash" />
-              <p className="mt-1.5 text-[13px] text-ink">Aún no has agregado artículos</p>
-              <p className="text-[12px] text-warm">
-                Agrega el primer producto desde el cuadro superior.
-              </p>
-            </div>
-          ) : (
-            <ul className="mt-2 divide-y divide-line">
+        {renglones.length > 0 && (
+          <section className="overflow-hidden rounded-[10px] border border-line-strong bg-card shadow-card">
+            <ul className="divide-y divide-line">
               {renglones.map((r, idx) => {
-                const calc = calcularRenglon(r, descGlobalPct);
-                const p = r.producto;
-                const magTexto = r.enEmpaques
-                  ? `${r.cantidadTexto} ${(p.empaqueNombre || "bulto").toLowerCase()}s`
-                  : formatoCantidad(calc.cantidadBase, p.medida);
+                const c = calcularRenglon(r, descGlobalPct);
                 return (
-                  <li key={r.uid} className="flex items-start justify-between gap-2 py-2.5">
-                    <div className="min-w-0 flex-1">
-                      <p className="text-[13.5px] font-medium leading-snug text-ink">
-                        #{idx + 1} {p.nombre}{" "}
-                        <span className="font-mono text-[11.5px] font-normal text-ash">
-                          ({p.codigo})
-                        </span>
+                  <li key={r.uid} className="flex items-center justify-between gap-2 px-3 py-2.5">
+                    <div className="min-w-0">
+                      <p className="truncate text-[13px] font-semibold text-ink">
+                        {idx + 1}. {r.producto.nombre}
                       </p>
-                      <p className="mt-0.5 text-[12px] text-warm">
-                        {magTexto} ·{" "}
-                        <span className="font-medium text-cyan-edge">
-                          Neto: {formatoCantidad(calc.cantidadBase, p.medida)}
-                        </span>{" "}
-                        · {formatoDinero(calc.costoUnitario)}/
-                        {p.medida === "peso" ? "kg" : "und"}
-                        {r.ivaPct > 0 ? " · IVA 16%" : " · Ex."}
+                      <p className="font-mono text-[11.5px] text-warm">
+                        {r.cantidadTexto}{" "}
+                        {r.enEmpaques
+                          ? r.producto.empaqueNombre || "bto"
+                          : r.producto.medida === "peso"
+                            ? "kg"
+                            : "und"}{" "}
+                        · Neto {formatoCantidad(c.cantidadBase, r.producto.medida)} ·{" "}
+                        {formatoDinero(c.costoUnitario)}
                       </p>
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
-                      <span className="font-medium text-ink">
-                        {formatoDinero(calc.neto)}
+                      <span className="font-mono text-[13px] font-bold text-ink">
+                        {formatoDinero(c.neto)}
                       </span>
                       <button
                         type="button"
                         onClick={() => quitarRenglon(r.uid)}
-                        aria-label={`Quitar ${p.nombre}`}
-                        className="grid size-7 place-items-center rounded-full border border-line text-ash hover:text-ink"
+                        className="flex h-7 w-7 items-center justify-center rounded border border-line text-warm"
                       >
-                        <Trash2 size={13} />
+                        <X size={14} />
                       </button>
                     </div>
                   </li>
                 );
               })}
             </ul>
-          )}
-        </section>
-
-        {/* Totalizados solo en móvil Paso 2 (en PC se muestra en la grilla inferior junto al pago) */}
-        <div className="lg:hidden">{bloqueTotalizados}</div>
-
-        {errorGeneral && (
-          <p role="alert" className="rounded-md border border-line-strong bg-card px-3 py-2 text-[13px] text-ink lg:hidden">
-            {errorGeneral}
-          </p>
+          </section>
         )}
 
-        <button
-          type="button"
-          onClick={irAPaso3}
-          className="flex h-[50px] w-full items-center justify-center gap-2 rounded-full border border-cyan-edge bg-cyan font-medium text-white shadow-card lg:hidden"
-        >
-          Continuar a pago y cierre
-          <ArrowRight size={17} />
-        </button>
+        <div className="flex gap-2">
+          <button
+            type="button"
+            onClick={() => setPaso(1)}
+            className="h-11 flex-1 rounded-full border border-line-strong bg-card text-[13.5px] font-semibold text-ink"
+          >
+            Atrás
+          </button>
+          <button
+            type="button"
+            onClick={irAPaso3}
+            className="flex h-11 flex-[1.5] items-center justify-center gap-1.5 rounded-full border border-cyan-edge bg-cyan text-[13.5px] font-semibold text-white"
+          >
+            Pago ({formatoDinero(resumenTotales.total)})
+            <ArrowRight size={15} />
+          </button>
+        </div>
       </div>
 
-      {/* ================================================================ */}
-      {/* SECCIÓN 3: PAGO MULTIMONEDA + TOTALIZADOS Y CIERRE               */}
-      {/* (Paso 3 en móvil / 2 columnas lado a lado en PC)                 */}
-      {/* ================================================================ */}
+      {/* ═══════════════ SECCIÓN 3: PAGO Y TOTALES (PIE PROFIT PLUS) ═══════════════ */}
       <div
-        className={
-          paso === 3
-            ? "space-y-3 lg:grid lg:grid-cols-12 lg:items-start lg:gap-4 lg:space-y-0"
-            : "hidden lg:grid lg:grid-cols-12 lg:items-start lg:gap-4"
-        }
+        className={`mt-3 grid grid-cols-1 gap-3 lg:grid-cols-[1fr_360px] ${
+          paso === 3 ? "grid" : "hidden lg:grid"
+        }`}
       >
-        <h2 className="font-display text-2xl tracking-[-0.02em] text-ink lg:hidden">
-          Pago y estatus
-        </h2>
-
-        {/* Resumen compacto solo móvil en Paso 3 */}
-        <section className="rounded-[12px] border border-line bg-card p-4 shadow-card lg:hidden">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ash">
-            Resumen de factura
-          </p>
-          <p className="mt-1.5 font-medium text-ink">{nombreProvResumen}</p>
-          <p className="text-[12.5px] text-warm">
-            {numero}
-            {numeroFactura ? ` · Fact. ${numeroFactura.toUpperCase()}` : ""}
-            {` · ${fechaTexto}`}
-            {` · ${renglones.length} ${renglones.length === 1 ? "art." : "arts."}`}
-          </p>
-          <div className="mt-3 flex items-baseline justify-between border-t border-line pt-2.5">
-            <span className="font-display text-2xl text-ink">
-              {formatoDinero(resumenTotales.total)}
-            </span>
-            {tasaCambio > 0 ? (
-              <div className="text-right">
-                <p className="font-display text-lg text-cyan-edge">
-                  {formatoBs(resumenTotales.montoBs)}
-                </p>
-                <p className="text-[11px] text-ash">Tasa Bs {tasaCambioTexto}</p>
-              </div>
-            ) : (
-              <span className="text-[12px] text-ash">Sin tasa Bs cargada</span>
-            )}
-          </div>
-        </section>
-
-        {/* Columna izquierda PC (7 cols): Pago multimoneda + Observación */}
-        <section className="rounded-[12px] border border-line bg-card p-4 shadow-card lg:col-span-7">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-ash">
-            3 · Pago multimoneda y observación
-          </p>
-
-          {/* 4 monedas: 2x2 móvil, 4 en línea PC */}
-          <div className="mt-2.5 grid grid-cols-2 gap-2 lg:grid-cols-4">
-            {(["USD", "VES", "EUR", "USDT"] as const).map((m) => (
-              <button
-                key={m}
-                type="button"
-                onClick={() => cambiarMoneda(m)}
-                className={`h-9 rounded-full border text-[12.5px] font-medium ${
-                  monedaPago === m
-                    ? "border-cyan-edge bg-soot text-white"
-                    : "border-line-strong bg-card text-ink hover:bg-canvas"
-                }`}
-              >
-                {MONEDAS_LABEL[m]}
-              </button>
-            ))}
-          </div>
-
-          {/* Estado de pago + Monto pagado + Saldo */}
-          <div className="mt-3 grid grid-cols-1 gap-2.5 lg:grid-cols-12 lg:items-end">
-            <div className="lg:col-span-5">
-              <span className="mb-1 block text-[11.5px] text-warm">Estado del pago</span>
-              <div className="grid h-10 grid-cols-3 rounded-full border border-line bg-canvas p-0.5 text-[12px] font-medium">
+        {/* Izquierda: Pago multimoneda + Observación */}
+        <section className="rounded-[10px] border border-line-strong bg-card p-3.5 shadow-card">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_140px_130px]">
+            <div>
+              <span className={lbl}>Moneda</span>
+              <div className="grid grid-cols-4 gap-1">
                 {(
                   [
-                    { clave: "pagado", label: "Pagado" },
-                    { clave: "abonado", label: "Abonado" },
-                    { clave: "pendiente", label: "Crédito" },
+                    { id: "USD", label: "USD" },
+                    { id: "VES", label: "Bs" },
+                    { id: "EUR", label: "€" },
+                    { id: "USDT", label: "USDT" },
                   ] as const
-                ).map((op) => (
+                ).map((m) => (
                   <button
-                    key={op.clave}
+                    key={m.id}
                     type="button"
-                    onClick={() => cambiarEstadoPago(op.clave)}
-                    className={`rounded-full ${
-                      estadoPago === op.clave ? "bg-soot text-white" : "text-warm"
+                    onClick={() => cambiarMoneda(m.id)}
+                    className={`h-9 rounded-md border text-[12px] font-bold ${
+                      monedaPago === m.id
+                        ? "border-cyan-edge bg-wash text-ink"
+                        : "border-line-strong bg-card text-warm hover:text-ink"
                     }`}
                   >
-                    {op.label}
+                    {m.label}
                   </button>
                 ))}
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5 lg:col-span-7">
-              <div>
-                <label htmlFor="in-monto-pagado" className="mb-1 block text-[11.5px] text-warm">
-                  {estadoPago === "abonado" ? "Abonado" : "Pagado"} (
-                  {monedaPago === "VES" ? "Bs" : monedaPago})
-                </label>
-                <input
-                  id="in-monto-pagado"
-                  inputMode="decimal"
-                  disabled={estadoPago === "pendiente" || (estadoPago === "pagado" && monedaPago !== "EUR")}
-                  value={montoPagadoMostrado}
-                  onChange={(e) => setMontoPagadoTexto(e.target.value)}
-                  placeholder="0,00"
-                  className={campo}
-                />
+            <div>
+              <span className={lbl}>Pago</span>
+              <div className="grid grid-cols-3 gap-1">
+                {(
+                  [
+                    { id: "pagado", label: "Pagado" },
+                    { id: "abonado", label: "Abonado" },
+                    { id: "pendiente", label: "Crédito" },
+                  ] as const
+                ).map((e) => (
+                  <button
+                    key={e.id}
+                    type="button"
+                    onClick={() => cambiarEstadoPago(e.id)}
+                    className={`h-9 rounded-md border text-[12px] font-bold ${
+                      estadoPago === e.id
+                        ? "border-ink bg-ink text-white"
+                        : "border-line-strong bg-card text-ink hover:bg-canvas"
+                    }`}
+                  >
+                    {e.label}
+                  </button>
+                ))}
               </div>
+            </div>
 
-              <div>
-                <span className="mb-1 block text-[11.5px] text-warm">Saldo pendiente</span>
-                <div className="flex h-11 flex-col justify-center rounded-md border border-line bg-canvas px-3 lg:h-10">
-                  <span className="font-display text-base leading-tight text-ink">
-                    {formatoDinero(resumenPago.saldoUsd)}
-                  </span>
-                  {tasaCambio > 0 && resumenPago.saldoUsd > 0 && (
-                    <span className="text-[10px] leading-tight text-ash">
-                      {formatoBs(calcularMontoBs(resumenPago.saldoUsd, tasaCambio))}
-                    </span>
-                  )}
-                </div>
+            <div>
+              <label htmlFor="c-monto-pag" className={lbl}>
+                Monto ({monedaPago})
+              </label>
+              <input
+                id="c-monto-pag"
+                inputMode="decimal"
+                disabled={estadoPago === "pendiente"}
+                value={montoPagadoMostrado}
+                onChange={(e) => {
+                  if (estadoPago === "pagado") setEstadoPago("abonado");
+                  setMontoPagadoTexto(e.target.value);
+                }}
+                placeholder="0,00"
+                className={`${campo} text-right font-mono font-bold`}
+              />
+            </div>
+
+            <div>
+              <span className={lbl}>Saldo</span>
+              <div className="flex h-11 items-center justify-end rounded-md border border-line bg-canvas px-2.5 font-mono text-[13px] font-bold text-ink lg:h-9">
+                {formatoDinero(resumenPago.saldoUsd)}
               </div>
             </div>
           </div>
 
           {monedaPago === "EUR" && estadoPago === "abonado" && (
-            <div className="mt-2.5">
-              <label htmlFor="in-eur-usd" className="mb-1 block text-[11.5px] text-warm">
-                Equivalente abonado en USD ($) <span className="text-ash">(opcional, para cuadrar saldo CxP)</span>
+            <div className="mt-2.5 max-w-[200px]">
+              <label htmlFor="c-eur-usd" className={lbl}>
+                Equiv. USD
               </label>
               <input
-                id="in-eur-usd"
+                id="c-eur-usd"
                 inputMode="decimal"
                 value={equivalenteUsdTexto}
                 onChange={(e) => setEquivalenteUsdTexto(e.target.value)}
-                placeholder="Ej. 162,00 (si el euro equivale a $1,08)"
-                className={campoCompacto}
+                placeholder="0,00"
+                className={`${campo} font-mono`}
               />
             </div>
           )}
 
-          <div className="mt-3">
-            <label htmlFor="in-obs-final" className="mb-1 block text-[11.5px] text-warm">
-              Observación de la compra <span className="text-ash">(opcional)</span>
+          <div className="mt-2.5">
+            <label htmlFor="c-obs" className={lbl}>
+              Observación
             </label>
-            <textarea
-              id="in-obs-final"
-              rows={2}
+            <input
+              id="c-obs"
               value={observacionFinal}
               onChange={(e) => setObservacionFinal(e.target.value)}
-              placeholder="Ej. Abono inicial en divisas, saldo pendiente para el viernes..."
-              className="w-full rounded-md border border-line-strong bg-card p-2.5 text-[13.5px] text-ink outline-none focus:ring-2 focus:ring-cyan"
+              placeholder="Referencia, banco o detalle"
+              className={campo}
             />
           </div>
         </section>
 
-        {/* Columna derecha PC (5 cols): Totalizados y Cierre */}
-        <div className="hidden lg:col-span-5 lg:block">{bloqueTotalizados}</div>
+        {/* Derecha: Ajustes, Totales y Botones */}
+        <section className="rounded-[10px] border border-line-strong bg-card p-3.5 shadow-card">
+          <div className="grid grid-cols-2 gap-2 pb-2.5 border-b border-line">
+            <div>
+              <label htmlFor="c-desc-g" className={lbl}>
+                % Desc. Global
+              </label>
+              <input
+                id="c-desc-g"
+                inputMode="decimal"
+                value={descuentoPctTexto}
+                onChange={(e) => setDescuentoPctTexto(e.target.value)}
+                placeholder="0"
+                className={`${campo} text-right font-mono`}
+              />
+            </div>
+            <div>
+              <label htmlFor="c-rec" className={lbl}>
+                Recargo $
+              </label>
+              <input
+                id="c-rec"
+                inputMode="decimal"
+                value={recargoMontoTexto}
+                onChange={(e) => setRecargoMontoTexto(e.target.value)}
+                placeholder="0,00"
+                className={`${campo} text-right font-mono`}
+              />
+            </div>
+          </div>
 
-        {/* Botones de cierre móvil (Paso 3) */}
-        <div className="space-y-2.5 pt-1 lg:hidden">
+          <dl className="mt-2.5 space-y-1 text-[13px]">
+            <div className="flex justify-between">
+              <dt className="font-semibold text-warm">Subtotal</dt>
+              <dd className="font-mono font-semibold text-ink">
+                {formatoDinero(resumenTotales.subtotal)}
+              </dd>
+            </div>
+            {resumenTotales.descuentoMonto > 0 && (
+              <div className="flex justify-between">
+                <dt className="font-semibold text-warm">Descuento</dt>
+                <dd className="font-mono text-ink">
+                  −{formatoDinero(resumenTotales.descuentoMonto)}
+                </dd>
+              </div>
+            )}
+            {resumenTotales.recargoMonto > 0 && (
+              <div className="flex justify-between">
+                <dt className="font-semibold text-warm">Recargo</dt>
+                <dd className="font-mono text-ink">
+                  +{formatoDinero(resumenTotales.recargoMonto)}
+                </dd>
+              </div>
+            )}
+            <div className="flex justify-between">
+              <dt className="font-semibold text-warm">I.V.A.</dt>
+              <dd className="font-mono font-semibold text-ink">
+                {formatoDinero(resumenTotales.ivaMonto)}
+              </dd>
+            </div>
+            <div className="flex items-baseline justify-between border-t border-line-strong pt-1.5 text-ink">
+              <dt className="text-[12px] font-bold uppercase">Total USD</dt>
+              <dd className="font-display text-xl font-bold">
+                {formatoDinero(resumenTotales.total)}
+              </dd>
+            </div>
+            {tasaCambio > 0 && (
+              <div className="flex items-baseline justify-between text-cyan-edge">
+                <dt className="text-[12px] font-bold uppercase">Total Bs</dt>
+                <dd className="font-mono text-base font-bold">
+                  {formatoBs(resumenTotales.montoBs)}
+                </dd>
+              </div>
+            )}
+          </dl>
+
           {errorGeneral && (
-            <p role="alert" className="rounded-md border border-line-strong bg-card px-3 py-2.5 text-[13px] text-ink">
+            <p
+              role="alert"
+              className="mt-2.5 rounded-md border border-line-strong bg-canvas px-2.5 py-2 text-[12px] font-semibold text-ink"
+            >
               {errorGeneral}
             </p>
           )}
-          <button
-            type="button"
-            disabled={guardando !== null}
-            onClick={() => guardar(true)}
-            className="flex h-[50px] w-full items-center justify-center gap-2 rounded-full border border-cyan-edge bg-cyan font-medium text-white disabled:opacity-60"
-          >
-            <CheckCircle2 size={18} />
-            {guardando === "procesar"
-              ? "Guardando…"
-              : esEdicion
-                ? "Guardar cambios confirmados"
-                : "Confirmar compra (entra a stock)"}
-          </button>
 
-          <button
-            type="button"
-            disabled={guardando !== null}
-            onClick={() => guardar(false)}
-            className="flex h-11 w-full items-center justify-center gap-2 rounded-full border border-line-strong bg-card text-[13.5px] font-medium text-ink disabled:opacity-60"
-          >
-            <Clock size={16} />
-            {guardando === "pendiente"
-              ? "Guardando pendiente…"
-              : "Guardar como pendiente"}
-          </button>
-
-          {!esEdicion &&
-            (!confirmandoBorrar ? (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              disabled={guardando !== null}
+              onClick={() => guardar(true)}
+              className="flex h-10 flex-1 items-center justify-center gap-1.5 rounded-md border border-cyan-edge bg-cyan px-3 text-[13px] font-bold text-white disabled:opacity-50"
+            >
+              <CheckCircle2 size={15} />
+              {guardando === "procesar"
+                ? "Guardando…"
+                : esEdicion
+                  ? "Guardar"
+                  : "Confirmar"}
+            </button>
+            <button
+              type="button"
+              disabled={guardando !== null}
+              onClick={() => guardar(false)}
+              className="flex h-10 items-center justify-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas disabled:opacity-50"
+            >
+              <Clock size={14} />
+              {guardando === "pendiente" ? "…" : "Pendiente"}
+            </button>
+            {confirmandoBorrar ? (
               <button
                 type="button"
-                disabled={guardando !== null}
-                onClick={() => setConfirmandoBorrar(true)}
-                className="h-11 w-full rounded-full border border-line bg-canvas text-[13.5px] font-medium text-warm hover:text-ink"
+                onClick={limpiarParaNuevaCompra}
+                className="flex h-10 items-center justify-center rounded-md border border-ink bg-ink px-2.5 text-[12px] font-bold text-white"
               >
-                Borrar borrador
+                Confirmar
               </button>
             ) : (
-              <div className="flex gap-2 rounded-full border border-line-strong bg-card p-1.5">
-                <button
-                  type="button"
-                  onClick={() => setConfirmandoBorrar(false)}
-                  className="h-9 flex-1 rounded-full border border-line text-[13px] text-ink"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="button"
-                  onClick={() => router.push("/compras")}
-                  className="h-9 flex-1 rounded-full bg-soot text-[13px] font-medium text-white"
-                >
-                  Sí, descartar
-                </button>
-              </div>
-            ))}
-        </div>
-      </div>
-
-      {/* ================================================================ */}
-      {/* MODAL BUSCADOR INTELIGENTE DE PRODUCTOS (LUPA + RADIO BUTTONS)   */}
-      {/* ================================================================ */}
-      <div
-        onClick={() => setBuscadorAbierto(false)}
-        aria-hidden
-        className={`fixed inset-0 z-40 bg-ink/25 backdrop-blur-[3px] transition-opacity duration-300 ${
-          buscadorAbierto ? "opacity-100" : "pointer-events-none opacity-0"
-        }`}
-      />
-      <div
-        role="dialog"
-        aria-label="Buscar producto"
-        inert={!buscadorAbierto}
-        className={`fixed inset-x-0 bottom-0 z-50 mx-auto flex h-[86dvh] max-w-md flex-col rounded-t-2xl border-t border-line bg-card transition-all duration-300 lg:inset-y-10 lg:h-auto lg:max-w-xl lg:rounded-2xl lg:border lg:shadow-float ${
-          buscadorAbierto
-            ? "translate-y-0 opacity-100"
-            : "pointer-events-none translate-y-full lg:translate-y-4 lg:opacity-0"
-        }`}
-      >
-        <div className="border-b border-line px-4 pb-3 pt-2 lg:pt-4">
-          <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-line-strong lg:hidden" />
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="font-display text-[20px] tracking-[-0.02em] text-ink">
-                Buscar <span className="rounded bg-wash px-1.5 text-cyan-edge">producto</span>
-              </h2>
-              <p className="text-[11.5px] text-ash">
-                1 clic selecciona el producto y salta directo a Cantidad
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setBuscadorAbierto(false)}
-              aria-label="Cerrar buscador"
-              className="grid size-9 place-items-center rounded-full border border-line text-ink"
-            >
-              <X size={18} strokeWidth={1.6} />
-            </button>
-          </div>
-
-          <div className="mt-2.5 flex h-11 items-center gap-2 rounded-md border border-line-strong bg-canvas px-3 focus-within:bg-card focus-within:ring-2 focus-within:ring-cyan">
-            <Search size={17} className="text-ash" />
-            <input
-              value={qBuscador}
-              onChange={(e) => setQBuscador(e.target.value)}
-              placeholder="Escribe para filtrar al instante…"
-              className="h-full flex-1 bg-transparent text-[15px] text-ink outline-none placeholder:text-warm"
-            />
-            {qBuscador && (
-              <button type="button" onClick={() => setQBuscador("")} className="text-ash">
-                <X size={15} />
+              <button
+                type="button"
+                onClick={() => setConfirmandoBorrar(true)}
+                title="Limpiar formulario"
+                className="flex h-10 w-10 items-center justify-center rounded-md border border-line-strong bg-card text-warm hover:text-ink"
+              >
+                <Trash2 size={15} />
               </button>
             )}
           </div>
+        </section>
+      </div>
 
-          <div className="mt-2.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-[12.5px] text-ink">
-            <span className="text-[11.5px] text-ash">Buscar por:</span>
-            {(
-              [
-                { clave: "todos", nombre: "Todos" },
-                { clave: "codigo", nombre: "Código" },
-                { clave: "nombre", nombre: "Nombre" },
-                { clave: "categoria", nombre: "Categoría" },
-              ] as const
-            ).map((op) => (
-              <label key={op.clave} className="inline-flex cursor-pointer items-center gap-1.5">
-                <input
-                  type="radio"
-                  name="modo-busqueda-prod"
-                  value={op.clave}
-                  checked={modoBuscador === op.clave}
-                  onChange={() => setModoBuscador(op.clave)}
-                  className="accent-cyan"
-                />
-                {op.nombre}
-              </label>
-            ))}
-          </div>
-
-          {categorias.length > 0 && (
-            <select
-              value={catBuscador}
-              onChange={(e) => setCatBuscador(e.target.value)}
-              aria-label="Filtrar por categoría"
-              className="mt-2 h-9 w-full rounded-md border border-line bg-canvas px-2.5 text-[13px] text-ink outline-none"
-            >
-              <option value="">Todas las categorías</option>
-              {categorias.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.nombre}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-
-        <ul className="flex-1 overflow-y-auto px-4 py-2 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-          {productosBuscador.map((p) => (
-            <li key={p.id} className="border-b border-line last:border-b-0">
+      {/* ═══════════════ MODAL BUSCADOR DE PRODUCTOS (TABLA HORIZONTAL) ═══════════════ */}
+      {buscadorAbierto && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 sm:items-center sm:p-4"
+          onClick={() => setBuscadorAbierto(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[88vh] w-full flex-col rounded-t-[16px] border border-line-strong bg-card shadow-xl sm:max-w-2xl sm:rounded-[12px] lg:max-w-5xl"
+          >
+            {/* Cabecera del modal */}
+            <div className="flex items-center justify-between border-b border-line-strong px-4 py-3">
+              <h2 className="text-[14px] font-bold uppercase tracking-[0.04em] text-ink">
+                Buscar producto ({productosBuscador.length})
+              </h2>
               <button
                 type="button"
-                onClick={() => {
-                  setBuscadorAbierto(false);
-                  cargarProductoEnCaptura(p);
-                }}
-                className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-3 text-left hover:bg-canvas active:bg-wash/30"
+                onClick={() => setBuscadorAbierto(false)}
+                className="flex h-8 w-8 items-center justify-center rounded-md border border-line-strong text-ink hover:bg-canvas"
               >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate font-medium text-ink">{p.nombre}</p>
-                  <p className="truncate text-[12px] text-warm">
-                    <span className="font-mono font-medium text-ink">{p.codigo}</span>
-                    {p.categoriaNombre ? ` · ${p.categoriaNombre}` : ""}
-                    {p.empaqueFactor
-                      ? ` · ${p.empaqueNombre || "Bulto"} ×${deMilesimas(p.empaqueFactor)}`
-                      : ""}
-                  </p>
+                <X size={16} />
+              </button>
+            </div>
+
+            {/* Filtros */}
+            <div className="space-y-2 border-b border-line bg-canvas px-4 py-3">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_200px]">
+                <div className="relative">
+                  <Search
+                    size={15}
+                    className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-warm"
+                  />
+                  <input
+                    autoFocus
+                    value={qBuscador}
+                    onChange={(e) => setQBuscador(e.target.value)}
+                    placeholder="Buscar por código, nombre o categoría…"
+                    className={`${campo} pl-9`}
+                  />
                 </div>
-                <div className="shrink-0 text-right">
-                  <p className="text-[12.5px] font-medium text-ink">
-                    {formatoCantidad(p.stockTotal, p.medida)}
-                  </p>
-                  {p.costoPromedio > 0 && (
-                    <p className="text-[11.5px] text-cyan-edge">
-                      {formatoDinero(p.costoPromedio)}
+
+                <select
+                  value={catBuscador}
+                  onChange={(e) => setCatBuscador(e.target.value)}
+                  className={campo}
+                >
+                  <option value="">Todas las categorías</option>
+                  {categorias.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.nombre}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-3 text-[12px] font-semibold text-ink">
+                {(
+                  [
+                    { id: "todos", label: "Todos" },
+                    { id: "codigo", label: "Código" },
+                    { id: "nombre", label: "Nombre" },
+                    { id: "categoria", label: "Categoría" },
+                  ] as const
+                ).map((m) => (
+                  <label key={m.id} className="inline-flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="radio"
+                      name="modo-busq-prod"
+                      checked={modoBuscador === m.id}
+                      onChange={() => setModoBuscador(m.id)}
+                      className="accent-cyan-edge"
+                    />
+                    {m.label}
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            {/* Lista / Tabla horizontal de resultados */}
+            <div className="flex-1 overflow-auto">
+              {productosBuscador.length === 0 ? (
+                <p className="p-8 text-center text-[13px] font-medium text-warm">
+                  Sin productos coincidentes.
+                </p>
+              ) : (
+                <>
+                  {/* Tabla horizontal PC (sm+) */}
+                  <table className="hidden w-full border-collapse text-left text-[12.5px] sm:table">
+                    <thead className="sticky top-0 z-10 border-b border-line-strong bg-canvas text-[11px] font-bold uppercase tracking-[0.04em] text-ink">
+                      <tr>
+                        <th className="border-r border-line px-3 py-2.5">Código</th>
+                        <th className="border-r border-line px-3 py-2.5">Nombre</th>
+                        <th className="border-r border-line px-3 py-2.5">Categoría</th>
+                        <th className="border-r border-line px-3 py-2.5 text-right">Stock</th>
+                        <th className="border-r border-line px-3 py-2.5">Magnitud</th>
+                        <th className="border-r border-line px-3 py-2.5 text-right">
+                          Costo Compra
+                        </th>
+                        <th className="px-3 py-2.5 text-right">Precio Venta</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-line">
+                      {productosBuscador.map((p) => {
+                        const emp = textoEmpaque(p);
+                        const baseUnit = p.medida === "peso" ? "kg" : "und";
+                        return (
+                          <tr
+                            key={p.id}
+                            onClick={() => {
+                              cargarProductoEnCaptura(p);
+                              setBuscadorAbierto(false);
+                            }}
+                            className="cursor-pointer bg-card transition-colors hover:bg-wash/35"
+                          >
+                            <td className="border-r border-line px-3 py-2 font-mono font-bold text-ink">
+                              {p.codigo}
+                            </td>
+                            <td className="border-r border-line px-3 py-2 font-semibold text-ink">
+                              {p.nombre}
+                            </td>
+                            <td className="border-r border-line px-3 py-2 text-warm">
+                              {p.categoriaNombre || "—"}
+                            </td>
+                            <td className="border-r border-line px-3 py-2 text-right font-mono font-semibold text-ink">
+                              {formatoCantidad(p.stockTotal, p.medida)}
+                            </td>
+                            <td className="border-r border-line px-3 py-2 text-ink">
+                              <span className="font-mono text-[12px] font-semibold">
+                                {baseUnit}
+                              </span>
+                              {emp && (
+                                <span className="ml-1.5 rounded border border-cyan-edge/30 bg-wash/50 px-1.5 py-0.5 text-[10.5px] font-semibold text-ink">
+                                  {emp}
+                                </span>
+                              )}
+                            </td>
+                            <td className="border-r border-line px-3 py-2 text-right font-mono font-semibold text-ink">
+                              {p.costoPromedio > 0 ? formatoDinero(p.costoPromedio) : "—"}
+                            </td>
+                            <td className="px-3 py-2 text-right font-mono font-semibold text-cyan-edge">
+                              {p.precioVenta > 0 ? formatoDinero(p.precioVenta) : "—"}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+
+                  {/* Lista compacta móvil (< sm) */}
+                  <ul className="divide-y divide-line sm:hidden">
+                    {productosBuscador.map((p) => {
+                      const emp = textoEmpaque(p);
+                      return (
+                        <li key={p.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              cargarProductoEnCaptura(p);
+                              setBuscadorAbierto(false);
+                            }}
+                            className="flex w-full items-center justify-between gap-2 px-4 py-2.5 text-left active:bg-wash/40"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-[13.5px] font-bold text-ink">
+                                {p.nombre}
+                              </p>
+                              <p className="font-mono text-[11.5px] text-warm">
+                                {p.codigo}
+                                {p.categoriaNombre ? ` · ${p.categoriaNombre}` : ""}
+                                {emp ? ` · ${emp}` : ""}
+                              </p>
+                            </div>
+                            <div className="shrink-0 text-right font-mono">
+                              <p className="text-[12.5px] font-bold text-ink">
+                                {formatoCantidad(p.stockTotal, p.medida)}
+                              </p>
+                              <p className="text-[11px] text-warm">
+                                C: {p.costoPromedio > 0 ? formatoDinero(p.costoPromedio) : "—"} · V:{" "}
+                                {p.precioVenta > 0 ? formatoDinero(p.precioVenta) : "—"}
+                              </p>
+                            </div>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ═══════════════ MODAL BUSCADOR / ALTA DE PROVEEDORES ═══════════════ */}
+      {modalProvAbierto && (
+        <div
+          className="fixed inset-0 z-50 flex items-end justify-center bg-ink/40 sm:items-center sm:p-4"
+          onClick={() => setModalProvAbierto(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="flex max-h-[85vh] w-full flex-col rounded-t-[16px] border border-line-strong bg-card shadow-xl sm:max-w-2xl sm:rounded-[12px]"
+          >
+            <div className="flex items-center justify-between border-b border-line-strong px-4 py-3">
+              <h2 className="text-[14px] font-bold uppercase tracking-[0.04em] text-ink">
+                {creandoProv ? "Nuevo proveedor" : "Seleccionar proveedor"}
+              </h2>
+              <div className="flex items-center gap-1.5">
+                {!creandoProv && (
+                  <button
+                    type="button"
+                    onClick={() => setCreandoProv(true)}
+                    className="inline-flex h-8 items-center gap-1 rounded-md border border-cyan-edge bg-cyan px-2.5 text-[12px] font-bold text-white"
+                  >
+                    <Plus size={14} />
+                    Nuevo
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setModalProvAbierto(false)}
+                  className="flex h-8 w-8 items-center justify-center rounded-md border border-line-strong text-ink hover:bg-canvas"
+                >
+                  <X size={16} />
+                </button>
+              </div>
+            </div>
+
+            {creandoProv ? (
+              <form onSubmit={guardarProveedorRapido} className="space-y-3 overflow-y-auto p-4">
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className={lbl}>Código</label>
+                    <input
+                      required
+                      value={nuevoProvCod}
+                      onChange={(e) => setNuevoProvCod(e.target.value)}
+                      placeholder="PROV-005"
+                      className={`${campo} font-mono uppercase`}
+                    />
+                  </div>
+                  <div>
+                    <label className={lbl}>RIF</label>
+                    <input
+                      value={nuevoProvRif}
+                      onChange={(e) => setNuevoProvRif(e.target.value)}
+                      placeholder="J-12345678-9"
+                      className={`${campo} font-mono uppercase`}
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className={lbl}>Nombre / Razón social</label>
+                  <input
+                    required
+                    value={nuevoProvNom}
+                    onChange={(e) => setNuevoProvNom(e.target.value)}
+                    className={campo}
+                  />
+                </div>
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div>
+                    <label className={lbl}>Teléfono</label>
+                    <input
+                      value={nuevoProvTel}
+                      onChange={(e) => setNuevoProvTel(e.target.value)}
+                      className={campo}
+                    />
+                  </div>
+                  <div>
+                    <label className={lbl}>Dirección</label>
+                    <input
+                      value={nuevoProvDir}
+                      onChange={(e) => setNuevoProvDir(e.target.value)}
+                      className={campo}
+                    />
+                  </div>
+                </div>
+
+                {errorNuevoProv && (
+                  <p className="text-[12px] font-semibold text-ink">{errorNuevoProv}</p>
+                )}
+
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setCreandoProv(false)}
+                    className="h-9 rounded-md border border-line-strong px-3 text-[12.5px] font-semibold text-ink"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={guardandoProv}
+                    className="h-9 rounded-md border border-cyan-edge bg-cyan px-4 text-[12.5px] font-bold text-white disabled:opacity-50"
+                  >
+                    {guardandoProv ? "Guardando…" : "Guardar"}
+                  </button>
+                </div>
+              </form>
+            ) : (
+              <>
+                <div className="border-b border-line bg-canvas px-4 py-2.5">
+                  <div className="relative">
+                    <Search
+                      size={15}
+                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-warm"
+                    />
+                    <input
+                      autoFocus
+                      value={qProv}
+                      onChange={(e) => setQProv(e.target.value)}
+                      placeholder="Buscar por código, nombre o RIF…"
+                      className={`${campo} pl-9`}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex-1 overflow-auto">
+                  {proveedoresFiltrados.length === 0 ? (
+                    <p className="p-6 text-center text-[13px] text-warm">
+                      Sin proveedores coincidentes.
                     </p>
+                  ) : (
+                    <table className="w-full border-collapse text-left text-[12.5px]">
+                      <thead className="sticky top-0 border-b border-line-strong bg-canvas text-[11px] font-bold uppercase tracking-[0.04em] text-ink">
+                        <tr>
+                          <th className="border-r border-line px-3 py-2">Código</th>
+                          <th className="border-r border-line px-3 py-2">Nombre</th>
+                          <th className="border-r border-line px-3 py-2">RIF</th>
+                          <th className="px-3 py-2">Teléfono</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-line">
+                        {proveedoresFiltrados.map((p) => (
+                          <tr
+                            key={p.id}
+                            onClick={() => {
+                              seleccionarProveedor(p);
+                              setModalProvAbierto(false);
+                            }}
+                            className="cursor-pointer bg-card hover:bg-wash/35"
+                          >
+                            <td className="border-r border-line px-3 py-2 font-mono font-bold text-ink">
+                              {p.codigo}
+                            </td>
+                            <td className="border-r border-line px-3 py-2 font-semibold text-ink">
+                              {p.nombre}
+                            </td>
+                            <td className="border-r border-line px-3 py-2 font-mono text-warm">
+                              {p.rif || "—"}
+                            </td>
+                            <td className="px-3 py-2 text-warm">{p.telefono || "—"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
                   )}
                 </div>
-              </button>
-            </li>
-          ))}
-          {productosBuscador.length === 0 && (
-            <li className="py-10 text-center text-[13px] text-warm">
-              No se encontraron productos activos con ese criterio.
-            </li>
-          )}
-        </ul>
-      </div>
-
-      {/* ================================================================ */}
-      {/* MODAL BUSCADOR / ALTA RÁPIDA DE PROVEEDORES                      */}
-      {/* ================================================================ */}
-      <div
-        onClick={() => !guardandoProv && setModalProvAbierto(false)}
-        aria-hidden
-        className={`fixed inset-0 z-40 bg-ink/25 backdrop-blur-[3px] transition-opacity duration-300 ${
-          modalProvAbierto ? "opacity-100" : "pointer-events-none opacity-0"
-        }`}
-      />
-      <div
-        role="dialog"
-        aria-label="Seleccionar proveedor"
-        inert={!modalProvAbierto}
-        className={`fixed inset-x-0 bottom-0 z-50 mx-auto flex h-[84dvh] max-w-md flex-col rounded-t-2xl border-t border-line bg-card transition-all duration-300 lg:inset-y-12 lg:h-auto lg:max-w-lg lg:rounded-2xl lg:border lg:shadow-float ${
-          modalProvAbierto
-            ? "translate-y-0 opacity-100"
-            : "pointer-events-none translate-y-full lg:translate-y-4 lg:opacity-0"
-        }`}
-      >
-        <div className="border-b border-line px-4 pb-3 pt-2 lg:pt-4">
-          <div className="mx-auto mb-2.5 h-1 w-10 rounded-full bg-line-strong lg:hidden" />
-          <div className="flex items-center justify-between">
-            <h2 className="font-display text-[20px] tracking-[-0.02em] text-ink">
-              {creandoProv ? "Nuevo" : "Elegir"}{" "}
-              <span className="rounded bg-wash px-1.5 text-cyan-edge">proveedor</span>
-            </h2>
-            <button
-              type="button"
-              onClick={() => setModalProvAbierto(false)}
-              aria-label="Cerrar"
-              className="grid size-9 place-items-center rounded-full border border-line text-ink"
-            >
-              <X size={18} strokeWidth={1.6} />
-            </button>
+              </>
+            )}
           </div>
-
-          {!creandoProv && (
-            <div className="mt-2.5 flex gap-2">
-              <div className="flex h-10 flex-1 items-center gap-2 rounded-md border border-line-strong bg-canvas px-3 focus-within:bg-card focus-within:ring-2 focus-within:ring-cyan">
-                <Search size={16} className="text-ash" />
-                <input
-                  value={qProv}
-                  onChange={(e) => setQProv(e.target.value)}
-                  placeholder="Código, nombre o RIF…"
-                  className="h-full flex-1 bg-transparent text-[14px] text-ink outline-none"
-                />
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setNuevoProvCod(`PROV-${String(proveedores.length + 1).padStart(2, "0")}`);
-                  setNuevoProvNom("");
-                  setNuevoProvRif("");
-                  setNuevoProvTel("");
-                  setNuevoProvDir("");
-                  setErrorNuevoProv("");
-                  setCreandoProv(true);
-                }}
-                className="flex h-10 shrink-0 items-center gap-1 rounded-md border border-cyan-edge bg-cyan px-3 text-[12.5px] font-medium text-white"
-              >
-                <Plus size={15} />
-                Nuevo
-              </button>
-            </div>
-          )}
         </div>
-
-        {!creandoProv ? (
-          <ul className="flex-1 overflow-y-auto px-4 py-2 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-            {proveedoresFiltrados.map((p) => (
-              <li key={p.id} className="border-b border-line last:border-b-0">
-                <button
-                  type="button"
-                  onClick={() => {
-                    seleccionarProveedor(p);
-                    setModalProvAbierto(false);
-                  }}
-                  className="flex w-full items-center gap-3 rounded-lg px-2 py-3 text-left hover:bg-canvas"
-                >
-                  <span className="grid size-9 shrink-0 place-items-center rounded-full border border-line bg-canvas text-ink">
-                    <Building2 size={16} />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-ink">{p.nombre}</p>
-                    <p className="truncate text-[12px] text-warm">
-                      <span className="font-mono font-medium text-ink">{p.codigo}</span>
-                      {p.rif ? ` · ${p.rif}` : ""}
-                      {p.telefono ? ` · ${p.telefono}` : ""}
-                    </p>
-                  </div>
-                </button>
-              </li>
-            ))}
-            {proveedoresFiltrados.length === 0 && (
-              <li className="py-10 text-center text-[13px] text-warm">
-                No hay proveedores. Toca <b>+ Nuevo</b> para crear uno al instante.
-              </li>
-            )}
-          </ul>
-        ) : (
-          <form
-            onSubmit={guardarProveedorRapido}
-            className="flex-1 overflow-y-auto px-4 py-3 pb-[max(1.5rem,env(safe-area-inset-bottom))]"
-          >
-            <div className="grid grid-cols-2 gap-2">
-              <div>
-                <label className="mb-1 block text-[12px] font-medium text-ink">Código</label>
-                <input
-                  required
-                  value={nuevoProvCod}
-                  onChange={(e) => setNuevoProvCod(e.target.value)}
-                  className={`${campoCompacto} uppercase`}
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[12px] font-medium text-ink">RIF</label>
-                <input
-                  value={nuevoProvRif}
-                  onChange={(e) => setNuevoProvRif(e.target.value)}
-                  placeholder="J-40128394-5"
-                  className={`${campoCompacto} uppercase`}
-                />
-              </div>
-            </div>
-
-            <label className="mb-1 mt-2.5 block text-[12px] font-medium text-ink">
-              Nombre / Razón social
-            </label>
-            <input
-              required
-              value={nuevoProvNom}
-              onChange={(e) => setNuevoProvNom(e.target.value)}
-              placeholder="Distribuidora Apak Caracas C.A."
-              className={campoCompacto}
-            />
-
-            <label className="mb-1 mt-2.5 block text-[12px] font-medium text-ink">
-              Teléfono
-            </label>
-            <input
-              value={nuevoProvTel}
-              onChange={(e) => setNuevoProvTel(e.target.value)}
-              placeholder="0414-555-8210"
-              className={campoCompacto}
-            />
-
-            <label className="mb-1 mt-2.5 block text-[12px] font-medium text-ink">
-              Dirección
-            </label>
-            <input
-              value={nuevoProvDir}
-              onChange={(e) => setNuevoProvDir(e.target.value)}
-              placeholder="Zona Industrial II, Galpón 14"
-              className={campoCompacto}
-            />
-
-            {errorNuevoProv && (
-              <p className="mt-2.5 rounded border border-line bg-canvas px-3 py-2 text-[12.5px] text-ink">
-                {errorNuevoProv}
-              </p>
-            )}
-
-            <div className="mt-4 flex gap-2">
-              <button
-                type="button"
-                disabled={guardandoProv}
-                onClick={() => setCreandoProv(false)}
-                className="h-11 flex-1 rounded-full border border-line text-[13px] text-ink"
-              >
-                Volver
-              </button>
-              <button
-                type="submit"
-                disabled={guardandoProv}
-                className="h-11 flex-[1.4] rounded-full border border-cyan-edge bg-cyan text-[13.5px] font-medium text-white disabled:opacity-60"
-              >
-                {guardandoProv ? "Guardando…" : "Crear y usar"}
-              </button>
-            </div>
-          </form>
-        )}
-      </div>
+      )}
     </div>
   );
 }

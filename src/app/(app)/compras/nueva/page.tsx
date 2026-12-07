@@ -1,6 +1,6 @@
 import { Suspense } from "react";
 import { redirect } from "next/navigation";
-import { asc, count, eq } from "drizzle-orm";
+import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import {
   almacen,
@@ -44,7 +44,7 @@ async function Contenido() {
     almacenesDb,
     proveedoresDb,
     existenciasDb,
-    [totalCompras],
+    comprasNavDb,
   ] = await Promise.all([
     db
       .select()
@@ -67,7 +67,14 @@ async function Contenido() {
       .where(eq(proveedor.activo, true))
       .orderBy(asc(proveedor.nombre)),
     db.select().from(existencia),
-    db.select({ n: count() }).from(compra),
+    db
+      .select({
+        id: compra.id,
+        numero: compra.numero,
+        estado: compra.estado,
+      })
+      .from(compra)
+      .orderBy(asc(compra.creadoEn)),
   ]);
 
   const catPorId = new Map(categoriasDb.map((c) => [c.id, c.nombre]));
@@ -86,6 +93,7 @@ async function Contenido() {
     empaqueNombre: p.empaqueNombre,
     empaqueFactor: p.empaqueFactor,
     costoPromedio: p.costoPromedio,
+    precioVenta: p.precioVenta,
     stockTotal: stockMapa.get(p.id) ?? 0,
   }));
 
@@ -102,7 +110,7 @@ async function Contenido() {
   const hoyDate = new Date(ahoraMs() - 4 * 60 * 60 * 1000);
   const fechaHoyIso = hoyDate.toISOString().slice(0, 10);
   const fechaHoyDmy = isoADmy(fechaHoyIso);
-  const correlativo = `CMP-${String((totalCompras?.n ?? 0) + 1).padStart(4, "0")}`;
+  const correlativo = `CMP-${String(comprasNavDb.length + 1).padStart(4, "0")}`;
 
   return (
     <ComprasNuevaForm
@@ -113,6 +121,8 @@ async function Contenido() {
       fechaHoyDmy={fechaHoyDmy}
       fechaRegistroTexto={fechaHoyDmy}
       numeroSugerido={correlativo}
+      comprasNav={comprasNavDb}
+      esAdmin={role === "administrador"}
     />
   );
 }

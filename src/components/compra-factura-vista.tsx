@@ -1,7 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { ArrowLeft, Download, Pencil, Printer } from "lucide-react";
+import {
+  ArrowLeft,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Pencil,
+  Printer,
+} from "lucide-react";
 import {
   deMilesimas,
   formatoCantidad,
@@ -10,6 +17,7 @@ import {
 import {
   ESTADO_PAGO_LABEL,
   MONEDAS_LABEL,
+  calcularMontoBs,
   formatoBs,
   formatoMoneda,
   formatoTasa,
@@ -19,6 +27,8 @@ import {
   type CompraExportable,
 } from "@/lib/compras/exportar";
 
+type NavRef = { id: string; numero: string } | null;
+
 type Props = {
   compra: CompraExportable & {
     id: string;
@@ -26,33 +36,83 @@ type Props = {
     proveedorDireccion: string | null;
   };
   esAdmin: boolean;
+  anterior?: NavRef;
+  siguiente?: NavRef;
+  posicion?: { actual: number; total: number } | null;
 };
 
-export function CompraFacturaVista({ compra: c, esAdmin }: Props) {
+export function CompraFacturaVista({
+  compra: c,
+  esAdmin,
+  anterior = null,
+  siguiente = null,
+  posicion = null,
+}: Props) {
   const estadoTexto =
     c.estado === "confirmada"
-      ? "Confirmada"
+      ? "CONFIRMADA"
       : c.estado === "pendiente"
-        ? "Pendiente"
-        : "Anulada";
+        ? "PENDIENTE"
+        : "ANULADA";
+
+  const saldoBs =
+    c.tasaCambio > 0 && c.saldoPendienteUsd > 0
+      ? calcularMontoBs(c.saldoPendienteUsd, c.tasaCambio)
+      : 0;
 
   return (
-    <div className="mx-auto pb-10 lg:max-w-3xl">
-      {/* Barra de acciones (oculta al imprimir/PDF) */}
+    <div className="mx-auto pb-12 lg:max-w-4xl">
+      {/* Barra superior de acciones y navegación (oculta al imprimir) */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 print:hidden">
-        <Link
-          href="/compras"
-          className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-card px-3.5 text-[12.5px] font-medium text-ink"
-        >
-          <ArrowLeft size={14} />
-          Volver a Compras
-        </Link>
+        <div className="flex items-center gap-1.5">
+          <Link
+            href="/compras"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[12.5px] font-semibold text-ink hover:bg-canvas"
+          >
+            <ArrowLeft size={14} />
+            Compras
+          </Link>
+
+          <div className="flex items-center gap-0.5 rounded-md border border-line-strong bg-card p-0.5">
+            {anterior ? (
+              <Link
+                href={`/compras/${anterior.id}/factura`}
+                title={`Anterior: ${anterior.numero}`}
+                className="flex h-7 w-7 items-center justify-center rounded text-ink hover:bg-canvas"
+              >
+                <ChevronLeft size={15} />
+              </Link>
+            ) : (
+              <span className="flex h-7 w-7 items-center justify-center rounded text-line-strong">
+                <ChevronLeft size={15} />
+              </span>
+            )}
+            {posicion && (
+              <span className="px-2 font-mono text-[11.5px] font-bold text-ink">
+                {posicion.actual}/{posicion.total}
+              </span>
+            )}
+            {siguiente ? (
+              <Link
+                href={`/compras/${siguiente.id}/factura`}
+                title={`Siguiente: ${siguiente.numero}`}
+                className="flex h-7 w-7 items-center justify-center rounded text-ink hover:bg-canvas"
+              >
+                <ChevronRight size={15} />
+              </Link>
+            ) : (
+              <span className="flex h-7 w-7 items-center justify-center rounded text-line-strong">
+                <ChevronRight size={15} />
+              </span>
+            )}
+          </div>
+        </div>
 
         <div className="flex items-center gap-1.5">
           {esAdmin && c.estado !== "anulada" && (
             <Link
               href={`/compras/${c.id}/editar`}
-              className="inline-flex h-9 items-center gap-1 rounded-full border border-line bg-card px-3 text-[12px] font-medium text-ink"
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[12px] font-semibold text-ink hover:bg-canvas"
             >
               <Pencil size={13} />
               Editar
@@ -61,7 +121,7 @@ export function CompraFacturaVista({ compra: c, esAdmin }: Props) {
           <button
             type="button"
             onClick={() => descargarCsvCompra(c)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line-strong bg-card px-3 text-[12px] font-medium text-ink"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-line-strong bg-card px-3 text-[12px] font-semibold text-ink hover:bg-canvas"
           >
             <Download size={14} />
             Excel
@@ -69,7 +129,7 @@ export function CompraFacturaVista({ compra: c, esAdmin }: Props) {
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex h-9 items-center gap-1.5 rounded-full border border-cyan-edge bg-cyan px-3.5 text-[12px] font-medium text-white"
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-cyan-edge bg-cyan px-3.5 text-[12px] font-bold text-white"
           >
             <Printer size={14} />
             PDF / Imprimir
@@ -77,194 +137,300 @@ export function CompraFacturaVista({ compra: c, esAdmin }: Props) {
         </div>
       </div>
 
-      {/* DOCUMENTO FORMATO FACTURA DE COMPRA */}
-      <article className="rounded-[12px] border border-line bg-card p-4 shadow-card print:rounded-none print:border-0 print:p-0 print:shadow-none">
-        {/* Encabezado */}
-        <div className="flex items-start justify-between gap-3 border-b border-line pb-3.5">
+      {/* ═══════════════ DOCUMENTO FORMAL FACTURA DE COMPRA ═══════════════ */}
+      <article className="border-2 border-ink bg-white p-4 text-ink shadow-card sm:p-6 print:border print:p-4 print:shadow-none">
+        {/* Cabecera superior: Empresa + Recuadro formal de documento */}
+        <div className="flex flex-col justify-between gap-4 pb-4 sm:flex-row sm:items-start">
           <div>
-            <p className="text-[10.5px] font-semibold uppercase tracking-[0.08em] text-cyan-edge">
-              Factura de Compra
+            <p className="font-display text-lg font-bold tracking-[-0.02em] text-ink sm:text-xl">
+              SISTEMA DE GESTIÓN ERP
             </p>
-            <h1 className="mt-0.5 font-display text-xl tracking-[-0.02em] text-ink">
-              {c.numero}
-            </h1>
-            {c.numeroFactura && (
-              <p className="text-[12px] text-warm">
-                Fact. Proveedor: <b className="font-mono text-ink">{c.numeroFactura}</b>
-              </p>
-            )}
+            <p className="mt-0.5 text-[12px] font-semibold text-ink">
+              Almacén: <span className="font-normal">{c.almacenNombre}</span>
+            </p>
+            <p className="text-[12px] font-semibold text-ink">
+              Registrado por:{" "}
+              <span className="font-normal">{c.usuarioNombre ?? "Sistema"}</span>
+            </p>
           </div>
 
-          <div className="text-right text-[12px]">
-            <span
-              className={`inline-block rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+          <div className="min-w-[230px] border-2 border-ink px-4 py-2.5 text-center">
+            <p className="text-[11px] font-bold uppercase tracking-[0.08em] text-ink">
+              Factura de Compra
+            </p>
+            <p className="mt-1 font-mono text-[17px] font-bold tracking-tight text-ink">
+              {c.numero}
+            </p>
+            <p className="mt-0.5 font-mono text-[12px] font-semibold text-ink">
+              Fact. Prov.: {c.numeroFactura || "S/N"}
+            </p>
+            <p
+              className={`mt-1 inline-block border px-2 py-0.5 text-[10px] font-bold uppercase tracking-[0.06em] ${
                 c.estado === "confirmada"
-                  ? "border-cyan-edge/40 bg-wash/60 text-cyan-edge"
+                  ? "border-ink bg-ink text-white"
                   : c.estado === "pendiente"
-                    ? "border-line-strong bg-canvas text-ink"
-                    : "border-line bg-canvas text-ash line-through"
+                    ? "border-ink bg-white text-ink"
+                    : "border-line-strong bg-canvas text-warm line-through"
               }`}
             >
               {estadoTexto}
-            </span>
-            <p className="mt-1 text-warm">
-              Fecha factura: <b className="text-ink">{c.fechaTexto}</b>
             </p>
-            <p className="text-[11px] text-ash">Registro: {c.fechaRegistroTexto}</p>
           </div>
         </div>
 
-        {/* Datos del proveedor y condiciones */}
-        <div className="mt-3.5 space-y-2 rounded-[10px] border border-line bg-canvas p-3 text-[12.5px]">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <p className="text-[10.5px] uppercase tracking-[0.05em] text-ash">Proveedor</p>
-              <p className="font-medium text-ink">{c.proveedorNombre}</p>
-              <p className="text-[12px] text-warm">
-                {c.proveedorCodigo ? `Cód: ${c.proveedorCodigo}` : ""}
-                {c.proveedorCodigo && c.proveedorRif ? " · " : ""}
-                {c.proveedorRif ? `RIF: ${c.proveedorRif}` : ""}
-              </p>
-              {c.proveedorTelefono && (
-                <p className="text-[11.5px] text-ash">Tel: {c.proveedorTelefono}</p>
-              )}
-              {c.proveedorDireccion && (
-                <p className="text-[11.5px] text-ash">{c.proveedorDireccion}</p>
-              )}
-            </div>
-            <div className="shrink-0 text-right">
-              <p className="text-[10.5px] uppercase tracking-[0.05em] text-ash">Almacén</p>
-              <p className="font-medium text-ink">{c.almacenNombre}</p>
-              <p className="mt-1 text-[11.5px] text-warm">
-                {c.condicionPago === "credito" ? "Crédito" : "Contado"}
-              </p>
-            </div>
-          </div>
+        {/* Cuadrícula de datos del proveedor y documento */}
+        <div className="overflow-x-auto border border-ink text-[12px]">
+          <table className="w-full border-collapse">
+            <tbody>
+              <tr className="border-b border-ink">
+                <th className="w-28 border-r border-ink bg-canvas px-2.5 py-1.5 text-left text-[11px] font-bold uppercase text-ink">
+                  R.I.F.
+                </th>
+                <td className="border-r border-ink px-2.5 py-1.5 font-mono font-semibold text-ink">
+                  {c.proveedorRif || "—"}
+                </td>
+                <th className="w-24 border-r border-ink bg-canvas px-2.5 py-1.5 text-left text-[11px] font-bold uppercase text-ink">
+                  Moneda
+                </th>
+                <td className="border-r border-ink px-2.5 py-1.5 font-semibold text-ink">
+                  {MONEDAS_LABEL[c.monedaPago]}
+                </td>
+                <th className="w-32 border-r border-ink bg-canvas px-2.5 py-1.5 text-left text-[11px] font-bold uppercase text-ink">
+                  Fecha Emisión
+                </th>
+                <td className="px-2.5 py-1.5 font-mono font-semibold text-ink">
+                  {c.fechaTexto}
+                </td>
+              </tr>
+              <tr className="border-b border-ink">
+                <th className="border-r border-ink bg-canvas px-2.5 py-1.5 text-left text-[11px] font-bold uppercase text-ink">
+                  Proveedor
+                </th>
+                <td colSpan={3} className="border-r border-ink px-2.5 py-1.5 font-bold text-ink">
+                  {c.proveedorNombre}
+                </td>
+                <th className="border-r border-ink bg-canvas px-2.5 py-1.5 text-left text-[11px] font-bold uppercase text-ink">
+                  Condición
+                </th>
+                <td className="px-2.5 py-1.5 font-semibold text-ink">
+                  {c.condicionPago === "credito" ? "Crédito" : "Contado"}
+                </td>
+              </tr>
+              <tr className="border-b border-ink">
+                <th className="border-r border-ink bg-canvas px-2.5 py-1.5 text-left text-[11px] font-bold uppercase text-ink">
+                  Cód. Prov.
+                </th>
+                <td className="border-r border-ink px-2.5 py-1.5 font-mono font-semibold text-ink">
+                  {c.proveedorCodigo || "—"}
+                </td>
+                <th className="border-r border-ink bg-canvas px-2.5 py-1.5 text-left text-[11px] font-bold uppercase text-ink">
+                  Teléfono
+                </th>
+                <td className="border-r border-ink px-2.5 py-1.5 text-ink">
+                  {c.proveedorTelefono || "—"}
+                </td>
+                <th className="border-r border-ink bg-canvas px-2.5 py-1.5 text-left text-[11px] font-bold uppercase text-ink">
+                  Fecha Registro
+                </th>
+                <td className="px-2.5 py-1.5 font-mono text-[11.5px] text-ink">
+                  {c.fechaRegistroTexto}
+                </td>
+              </tr>
+              <tr>
+                <th className="border-r border-ink bg-canvas px-2.5 py-1.5 text-left text-[11px] font-bold uppercase text-ink">
+                  Dirección
+                </th>
+                <td colSpan={3} className="border-r border-ink px-2.5 py-1.5 text-ink">
+                  {c.proveedorDireccion || "—"}
+                </td>
+                <th className="border-r border-ink bg-canvas px-2.5 py-1.5 text-left text-[11px] font-bold uppercase text-ink">
+                  Tasa del día
+                </th>
+                <td className="px-2.5 py-1.5 font-mono font-semibold text-ink">
+                  {c.tasaCambio > 0 ? formatoTasa(c.tasaCambio) : "—"}
+                </td>
+              </tr>
+            </tbody>
+          </table>
         </div>
 
-        {/* Tabla de renglones */}
-        <div className="mt-4">
-          <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ash">
-            Detalle de productos ({c.items.length})
-          </p>
-          <div className="overflow-x-auto rounded-[10px] border border-line">
-            <table className="w-full text-left text-[12px]">
-              <thead className="border-b border-line bg-canvas text-[11px] text-ash">
-                <tr>
-                  <th className="px-2.5 py-2 font-medium">Artículo</th>
-                  <th className="px-2 py-2 text-right font-medium">Cant.</th>
-                  <th className="px-2 py-2 text-right font-medium text-cyan-edge">Neto</th>
-                  <th className="px-2 py-2 text-right font-medium">Costo</th>
-                  <th className="px-2.5 py-2 text-right font-medium">Subtotal</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-line">
-                {c.items.map((it) => {
-                  const cantTexto = it.enEmpaques
-                    ? `${new Intl.NumberFormat("es-VE", { maximumFractionDigits: 3 }).format(
+        {/* Tabla formal de detalle de productos con cuadrícula completa */}
+        <div className="mt-4 overflow-x-auto border border-ink">
+          <table className="w-full border-collapse text-left text-[12px]">
+            <thead>
+              <tr className="border-b border-ink bg-canvas text-[10.5px] font-bold uppercase tracking-[0.03em] text-ink">
+                <th className="w-10 border-r border-ink px-2 py-2 text-center">Ítem</th>
+                <th className="w-24 border-r border-ink px-2 py-2">Código</th>
+                <th className="border-r border-ink px-2 py-2">Descripción</th>
+                <th className="w-16 border-r border-ink px-2 py-2 text-right">Cant.</th>
+                <th className="w-20 border-r border-ink px-2 py-2">Magnitud</th>
+                <th className="w-20 border-r border-ink px-2 py-2 text-right">Neto</th>
+                <th className="w-24 border-r border-ink px-2 py-2 text-right">Costo Unit.</th>
+                <th className="w-14 border-r border-ink px-2 py-2 text-right">Desc.</th>
+                <th className="w-14 border-r border-ink px-2 py-2 text-center">I.V.A.</th>
+                <th className="w-24 px-2 py-2 text-right">Total Línea</th>
+              </tr>
+            </thead>
+            <tbody>
+              {c.items.map((it) => {
+                const mag = it.enEmpaques
+                  ? it.empaqueNombre || "Bulto"
+                  : it.medida === "peso"
+                    ? "kg"
+                    : "und";
+                const totalLinea = it.neto + it.ivaMonto;
+                return (
+                  <tr
+                    key={`${it.renglon}-${it.productoCodigo}`}
+                    className="border-b border-line-strong last:border-b-0"
+                  >
+                    <td className="border-r border-ink px-2 py-2 text-center font-mono font-semibold">
+                      {it.renglon}
+                    </td>
+                    <td className="border-r border-ink px-2 py-2 font-mono font-semibold">
+                      {it.productoCodigo}
+                    </td>
+                    <td className="border-r border-ink px-2 py-2 font-medium">
+                      {it.productoNombre}
+                    </td>
+                    <td className="border-r border-ink px-2 py-2 text-right font-mono">
+                      {new Intl.NumberFormat("es-VE", { maximumFractionDigits: 3 }).format(
                         deMilesimas(it.cantidadIngresada)
-                      )} ${(it.empaqueNombre || "bulto").toLowerCase()}`
-                    : formatoCantidad(it.cantidad, it.medida);
-                  return (
-                    <tr key={`${it.renglon}-${it.productoCodigo}`}>
-                      <td className="px-2.5 py-2">
-                        <p className="font-medium leading-tight text-ink">
-                          {it.productoNombre}
-                        </p>
-                        <p className="font-mono text-[10.5px] text-ash">
-                          {it.productoCodigo}
-                          {it.ivaPct > 0 ? " · IVA 16%" : " · Ex."}
-                        </p>
-                      </td>
-                      <td className="px-2 py-2 text-right text-warm">{cantTexto}</td>
-                      <td className="px-2 py-2 text-right font-medium text-cyan-edge">
-                        {formatoCantidad(it.cantidad, it.medida)}
-                      </td>
-                      <td className="px-2 py-2 text-right text-ink">
-                        {formatoDinero(it.costoUnitario)}
-                      </td>
-                      <td className="px-2.5 py-2 text-right font-medium text-ink">
-                        {formatoDinero(it.neto)}
-                      </td>
-                    </tr>
-                  );
-                })}
+                      )}
+                    </td>
+                    <td className="border-r border-ink px-2 py-2">{mag}</td>
+                    <td className="border-r border-ink px-2 py-2 text-right font-mono font-semibold">
+                      {formatoCantidad(it.cantidad, it.medida)}
+                    </td>
+                    <td className="border-r border-ink px-2 py-2 text-right font-mono">
+                      {formatoDinero(it.costoUnitario)}
+                    </td>
+                    <td className="border-r border-ink px-2 py-2 text-right font-mono">
+                      {it.descuentoPct > 0 ? `${(it.descuentoPct / 100).toFixed(1)}%` : "0%"}
+                    </td>
+                    <td className="border-r border-ink px-2 py-2 text-center font-mono">
+                      {it.ivaPct > 0 ? `${(it.ivaPct / 100).toFixed(0)}%` : "Ex."}
+                    </td>
+                    <td className="px-2 py-2 text-right font-mono font-bold">
+                      {formatoDinero(totalLinea)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Pie formal en 2 columnas: Pago / Observaciones + Cuadro de Totales */}
+        <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-[1fr_290px]">
+          {/* Izquierda: Detalle de pago y notas */}
+          <div className="flex flex-col justify-between border border-ink p-3 text-[12px]">
+            <div className="grid grid-cols-2 gap-x-4 gap-y-2">
+              <div>
+                <span className="block text-[10px] font-bold uppercase text-warm">
+                  Forma de Pago
+                </span>
+                <span className="font-bold text-ink">{MONEDAS_LABEL[c.monedaPago]}</span>
+              </div>
+              <div>
+                <span className="block text-[10px] font-bold uppercase text-warm">
+                  Estado de Pago
+                </span>
+                <span className="font-bold text-ink">{ESTADO_PAGO_LABEL[c.estadoPago]}</span>
+              </div>
+              <div>
+                <span className="block text-[10px] font-bold uppercase text-warm">
+                  Pagado / Abonado
+                </span>
+                <span className="font-mono font-bold text-ink">
+                  {formatoMoneda(c.montoPagado, c.monedaPago)}
+                </span>
+              </div>
+              <div>
+                <span className="block text-[10px] font-bold uppercase text-warm">
+                  Saldo Pendiente
+                </span>
+                <span className="font-mono font-bold text-ink">
+                  {formatoDinero(c.saldoPendienteUsd)}
+                  {saldoBs > 0 ? ` (${formatoBs(saldoBs)})` : ""}
+                </span>
+              </div>
+            </div>
+
+            {(c.descripcion || c.observacionFinal) && (
+              <div className="mt-3 border-t border-line-strong pt-2 text-[11.5px]">
+                {c.descripcion && (
+                  <p>
+                    <b className="uppercase">Nota:</b> {c.descripcion}
+                  </p>
+                )}
+                {c.observacionFinal && (
+                  <p className="mt-0.5">
+                    <b className="uppercase">Observación:</b> {c.observacionFinal}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Derecha: Cuadro formal de totales con cuadrícula */}
+          <div className="border-2 border-ink text-[12.5px]">
+            <table className="w-full border-collapse">
+              <tbody>
+                <tr className="border-b border-ink">
+                  <th className="border-r border-ink bg-canvas px-3 py-1.5 text-left text-[11px] font-bold uppercase">
+                    Subtotal
+                  </th>
+                  <td className="px-3 py-1.5 text-right font-mono font-semibold">
+                    {formatoDinero(c.subtotal)}
+                  </td>
+                </tr>
+                <tr className="border-b border-ink">
+                  <th className="border-r border-ink bg-canvas px-3 py-1.5 text-left text-[11px] font-bold uppercase">
+                    Descuento {c.descuentoPct > 0 ? `(${(c.descuentoPct / 100).toFixed(1)}%)` : ""}
+                  </th>
+                  <td className="px-3 py-1.5 text-right font-mono">
+                    {c.descuentoMonto > 0 ? `−${formatoDinero(c.descuentoMonto)}` : "$0,00"}
+                  </td>
+                </tr>
+                <tr className="border-b border-ink">
+                  <th className="border-r border-ink bg-canvas px-3 py-1.5 text-left text-[11px] font-bold uppercase">
+                    Recargo / Flete
+                  </th>
+                  <td className="px-3 py-1.5 text-right font-mono">
+                    {c.recargoMonto > 0 ? `+${formatoDinero(c.recargoMonto)}` : "$0,00"}
+                  </td>
+                </tr>
+                <tr className="border-b border-ink">
+                  <th className="border-r border-ink bg-canvas px-3 py-1.5 text-left text-[11px] font-bold uppercase">
+                    I.V.A.
+                  </th>
+                  <td className="px-3 py-1.5 text-right font-mono font-semibold">
+                    {formatoDinero(c.ivaMonto)}
+                  </td>
+                </tr>
+                <tr className={c.tasaCambio > 0 ? "border-b border-ink bg-canvas" : "bg-canvas"}>
+                  <th className="border-r border-ink px-3 py-2 text-left text-[12px] font-bold uppercase">
+                    TOTAL USD
+                  </th>
+                  <td className="px-3 py-2 text-right font-mono text-[15px] font-bold">
+                    {formatoDinero(c.total)}
+                  </td>
+                </tr>
+                {c.tasaCambio > 0 && (
+                  <tr className="bg-wash/40">
+                    <th className="border-r border-ink px-3 py-2 text-left text-[11.5px] font-bold uppercase">
+                      TOTAL BS
+                    </th>
+                    <td className="px-3 py-2 text-right font-mono text-[14px] font-bold">
+                      {formatoBs(c.montoBs)}
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
         </div>
-
-        {/* Totales y conversión Bs */}
-        <dl className="mt-4 space-y-1.5 rounded-[10px] border border-line bg-canvas p-3.5 text-[13px]">
-          <div className="flex justify-between">
-            <dt>Subtotal</dt>
-            <dd className="text-ink">{formatoDinero(c.subtotal)}</dd>
-          </div>
-          {c.descuentoMonto > 0 && (
-            <div className="flex justify-between">
-              <dt>Descuento ({(c.descuentoPct / 100).toFixed(2)}%)</dt>
-              <dd className="text-ink">−{formatoDinero(c.descuentoMonto)}</dd>
-            </div>
-          )}
-          {c.recargoMonto > 0 && (
-            <div className="flex justify-between">
-              <dt>Recargo / Flete</dt>
-              <dd className="text-ink">+{formatoDinero(c.recargoMonto)}</dd>
-            </div>
-          )}
-          <div className="flex justify-between">
-            <dt>I.V.A.</dt>
-            <dd className="text-ink">{formatoDinero(c.ivaMonto)}</dd>
-          </div>
-          <div className="flex items-baseline justify-between border-t border-line pt-2 font-semibold text-ink">
-            <dt>TOTAL USD</dt>
-            <dd className="font-display text-xl">{formatoDinero(c.total)}</dd>
-          </div>
-          {c.tasaCambio > 0 && (
-            <div className="flex items-baseline justify-between text-cyan-edge">
-              <dt className="text-[12.5px] font-medium">
-                TOTAL BS (Tasa {formatoTasa(c.tasaCambio)})
-              </dt>
-              <dd className="font-display text-base font-semibold">
-                {formatoBs(c.montoBs)}
-              </dd>
-            </div>
-          )}
-        </dl>
-
-        {/* Detalle de pago / abono y observaciones */}
-        <div className="mt-3 rounded-[10px] border border-line bg-card p-3 text-[12.5px]">
-          <div className="flex flex-wrap justify-between gap-2">
-            <div>
-              <span className="text-ash">Forma de pago: </span>
-              <b className="text-ink">{MONEDAS_LABEL[c.monedaPago]}</b>
-            </div>
-            <div>
-              <span className="text-ash">Estado pago: </span>
-              <b className="text-ink">{ESTADO_PAGO_LABEL[c.estadoPago]}</b>
-            </div>
-          </div>
-          <div className="mt-1.5 flex flex-wrap justify-between gap-2 border-t border-line pt-1.5">
-            <span>
-              Pagado/Abonado:{" "}
-              <b className="text-ink">{formatoMoneda(c.montoPagado, c.monedaPago)}</b>
-            </span>
-            <span>
-              Saldo pendiente:{" "}
-              <b className="text-ink">{formatoDinero(c.saldoPendienteUsd)}</b>
-            </span>
-          </div>
-          {(c.descripcion || c.observacionFinal) && (
-            <div className="mt-2 border-t border-line pt-2 text-[12px] text-warm">
-              {c.descripcion && <p>Nota: {c.descripcion}</p>}
-              {c.observacionFinal && <p>Observación: {c.observacionFinal}</p>}
-            </div>
-          )}
-        </div>
-
-        <p className="mt-3 text-center text-[11px] text-ash">
-          Registrado por {c.usuarioNombre ?? "Sistema"} · Sistema de Gestión ERP
-        </p>
       </article>
     </div>
   );

@@ -348,16 +348,16 @@ export function InventarioProductos({
 
       {/* Vista Desktop Master-Detail (lg+) */}
       <div className="mt-2 hidden lg:grid lg:grid-cols-12 lg:items-start lg:gap-5">
-        <div className="overflow-hidden rounded-[12px] border border-line bg-card shadow-card lg:col-span-8">
+        <div className="overflow-hidden rounded-[12px] border border-line-strong bg-card shadow-card lg:col-span-8">
           <table className="w-full text-left text-[13px]">
-            <thead className="border-b border-line bg-canvas text-[11.5px] uppercase tracking-[0.04em] text-ash">
+            <thead className="border-b border-line-strong bg-canvas text-[11.5px] font-bold uppercase tracking-[0.04em] text-ink">
               <tr>
-                <th className="px-4 py-3 font-medium">Código</th>
-                <th className="px-4 py-3 font-medium">Producto</th>
-                <th className="px-4 py-3 text-right font-medium">Stock</th>
-                {puedeCostos && <th className="px-4 py-3 text-right font-medium">Costo</th>}
-                <th className="px-4 py-3 text-right font-medium">Venta</th>
-                {puedeEditar && <th className="px-4 py-3 text-right font-medium">Acciones</th>}
+                <th className="px-4 py-3 font-bold">Código</th>
+                <th className="px-4 py-3 font-bold">Producto</th>
+                <th className="px-4 py-3 text-right font-bold">Stock</th>
+                {puedeCostos && <th className="px-4 py-3 text-right font-bold">Costo</th>}
+                <th className="px-4 py-3 text-right font-bold">Venta</th>
+                {puedeEditar && <th className="px-4 py-3 text-right font-bold">Acciones</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-line">
