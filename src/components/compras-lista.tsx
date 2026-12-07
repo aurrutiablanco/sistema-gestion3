@@ -16,7 +16,7 @@ import {
   ShoppingBag,
   X,
 } from "lucide-react";
-import { formatoDinero, type Medida } from "@/lib/inventario/numeros";
+import { formatoCantidad, formatoDinero, type Medida } from "@/lib/inventario/numeros";
 import {
   ESTADO_PAGO_LABEL,
   MONEDAS_LABEL,
@@ -119,6 +119,7 @@ export function ComprasLista({
   const [filtro, setFiltro] = useState<(typeof FILTROS)[number]["clave"]>("todas");
   const [aviso, setAviso] = useState("");
   const [sel, setSel] = useState<CompraFila | null>(null);
+  const [selDesktopId, setSelDesktopId] = useState<string | null>(compras[0]?.id ?? null);
   const [confirmandoAnular, setConfirmandoAnular] = useState(false);
   const [motivoAnular, setMotivoAnular] = useState("");
   const [ocupado, setOcupado] = useState(false);
@@ -145,10 +146,7 @@ export function ComprasLista({
       if (filtro === "confirmada" && c.estado !== "confirmada") return false;
       if (filtro === "pendiente" && c.estado !== "pendiente") return false;
       if (filtro === "anulada" && c.estado !== "anulada") return false;
-      if (
-        filtro === "saldo" &&
-        (c.estado === "anulada" || c.saldoPendienteUsd <= 0)
-      ) {
+      if (filtro === "saldo" && (c.estado === "anulada" || c.saldoPendienteUsd <= 0)) {
         return false;
       }
       if (!q) return true;
@@ -163,8 +161,20 @@ export function ComprasLista({
     });
   }, [busqueda, filtro, compras]);
 
+  const selDesktop = useMemo(
+    () => filtradas.find((c) => c.id === selDesktopId) ?? filtradas[0] ?? null,
+    [filtradas, selDesktopId]
+  );
+
   function abrirMenu(c: CompraFila) {
     setSel(c);
+    setConfirmandoAnular(false);
+    setMotivoAnular("");
+    setErrorHoja("");
+  }
+
+  function seleccionarDesktop(c: CompraFila) {
+    setSelDesktopId(c.id);
     setConfirmandoAnular(false);
     setMotivoAnular("");
     setErrorHoja("");
@@ -178,11 +188,10 @@ export function ComprasLista({
     setErrorHoja("");
   }
 
-  async function manejarProcesar() {
-    if (!sel) return;
+  async function manejarProcesar(doc: CompraFila) {
     setErrorHoja("");
     setOcupado(true);
-    const res = await procesarCompraAction(sel.id);
+    const res = await procesarCompraAction(doc.id);
     setOcupado(false);
     if (!res.ok) return setErrorHoja(res.mensaje);
     setSel(null);
@@ -190,11 +199,10 @@ export function ComprasLista({
     router.refresh();
   }
 
-  async function manejarAnular() {
-    if (!sel) return;
+  async function manejarAnular(doc: CompraFila) {
     setErrorHoja("");
     setOcupado(true);
-    const res = await anularCompraAction(sel.id, motivoAnular);
+    const res = await anularCompraAction(doc.id, motivoAnular);
     setOcupado(false);
     if (!res.ok) return setErrorHoja(res.mensaje);
     setSel(null);
@@ -204,8 +212,184 @@ export function ComprasLista({
     router.refresh();
   }
 
+  function renderPanelDetalle(doc: CompraFila) {
+    return (
+      <>
+        {/* Resumen financiero 3 columnas: Monto $, Tasa día, Monto Bs */}
+        <div className="grid grid-cols-3 divide-x divide-line rounded-[12px] border border-line bg-canvas py-3 text-center">
+          <div className="px-2">
+            <p className="text-[11px] text-ash">Monto $</p>
+            <p className="mt-0.5 truncate font-display text-[15px] text-ink">
+              {formatoDinero(doc.total)}
+            </p>
+          </div>
+          <div className="px-2">
+            <p className="text-[11px] text-ash">Tasa día</p>
+            <p className="mt-0.5 truncate font-display text-[15px] text-ink">
+              {formatoTasa(doc.tasaCambio)}
+            </p>
+          </div>
+          <div className="px-2">
+            <p className="text-[11px] text-ash">Monto Bs</p>
+            <p className="mt-0.5 truncate font-display text-[15px] text-cyan-edge">
+              {doc.montoBs > 0 ? formatoBs(doc.montoBs) : "—"}
+            </p>
+          </div>
+        </div>
+
+        {/* Pago / abono / saldo + fechas */}
+        <p className="mt-2.5 text-center text-[12px] text-warm">
+          Pago: <b className="text-ink">{MONEDAS_LABEL[doc.monedaPago]}</b>
+          {" · "}
+          {doc.estadoPago === "pagado"
+            ? "Pagada completa"
+            : doc.estadoPago === "abonado"
+              ? `Abonado ${formatoMoneda(doc.montoPagado, doc.monedaPago)} · Saldo ${formatoDinero(doc.saldoPendienteUsd)}`
+              : `Saldo pendiente ${formatoDinero(doc.saldoPendienteUsd)}`}
+        </p>
+        <p className="mt-0.5 text-center text-[11.5px] text-ash">
+          Fact: {doc.fechaTexto} · Reg: {doc.fechaRegistroTexto} · {doc.almacenNombre}
+        </p>
+
+        {/* Vista rápida de artículos */}
+        {doc.items.length > 0 && (
+          <div className="mt-3 rounded-[10px] border border-line bg-canvas px-3 py-2 text-[12px]">
+            <p className="font-medium text-ink">
+              {doc.items.length} {doc.items.length === 1 ? "artículo" : "artículos"}
+            </p>
+            <p className="mt-0.5 line-clamp-2 text-warm">
+              {doc.items
+                .map((it) => `${it.productoNombre} (${formatoCantidad(it.cantidad, it.medida)})`)
+                .join(" · ")}
+            </p>
+          </div>
+        )}
+
+        {(doc.observacionFinal || doc.descripcion) && (
+          <p className="mt-2.5 rounded-lg border border-line bg-canvas px-3 py-2 text-[12px] text-ink">
+            {doc.observacionFinal || doc.descripcion}
+          </p>
+        )}
+
+        {errorHoja && (
+          <p
+            role="alert"
+            className="mt-3 rounded-md border border-line-strong bg-canvas px-3 py-2 text-[13px] text-ink"
+          >
+            {errorHoja}
+          </p>
+        )}
+
+        {/* Acciones */}
+        <div className="mt-4 space-y-2">
+          {!confirmandoAnular ? (
+            <>
+              <Link
+                href={`/compras/${doc.id}/factura`}
+                className="flex h-11 w-full items-center justify-center gap-2 rounded-full border border-cyan-edge bg-cyan text-[13.5px] font-medium text-white"
+              >
+                <FileText size={16} />
+                Ver formato factura de compra
+              </Link>
+
+              <button
+                type="button"
+                onClick={() => descargarCsvCompra(doc)}
+                className="flex h-10 w-full items-center justify-center gap-2 rounded-full border border-line-strong bg-card text-[13px] font-medium text-ink hover:border-ink"
+              >
+                <Download size={15} />
+                Exportar (Excel CSV)
+              </button>
+
+              {doc.estado === "pendiente" && puedeEditar && (
+                <button
+                  type="button"
+                  disabled={ocupado}
+                  onClick={() => manejarProcesar(doc)}
+                  className="flex h-10 w-full items-center justify-center gap-2 rounded-full bg-soot text-[13px] font-medium text-white disabled:opacity-60"
+                >
+                  <CheckCircle2 size={15} />
+                  {ocupado ? "Procesando…" : "Confirmar e ingresar a stock"}
+                </button>
+              )}
+
+              {esAdmin && doc.estado !== "anulada" && (
+                <Link
+                  href={`/compras/${doc.id}/editar`}
+                  className="flex h-10 w-full items-center justify-between rounded-full border border-line-strong bg-card px-4 text-[13px] font-medium text-ink hover:border-ink"
+                >
+                  <span className="flex items-center gap-2">
+                    <Pencil size={14} />
+                    Editar factura
+                  </span>
+                  <span className="rounded-full bg-soot px-2.5 py-0.5 text-[10.5px] text-white">
+                    Solo Admin
+                  </span>
+                </Link>
+              )}
+
+              {puedeEditar && doc.estado !== "anulada" && (
+                <button
+                  type="button"
+                  disabled={ocupado}
+                  onClick={() => {
+                    setErrorHoja("");
+                    setConfirmandoAnular(true);
+                  }}
+                  className="flex h-10 w-full items-center justify-center gap-2 rounded-full border border-line bg-card text-[13px] text-warm hover:text-ink"
+                >
+                  <RotateCcw size={14} />
+                  Anular compra
+                </button>
+              )}
+            </>
+          ) : (
+            <div className="rounded-[10px] border border-line-strong bg-canvas p-3.5">
+              <p className="text-[12.5px] text-ink">
+                {doc.estado === "confirmada"
+                  ? "Al anular esta compra se revertirán automáticamente las entradas de stock en Inventario."
+                  : "¿Seguro que deseas anular esta compra pendiente?"}
+              </p>
+              <label
+                htmlFor="motivo-anular-compra"
+                className="mb-1 mt-2 block text-[12px] font-medium text-ink"
+              >
+                Motivo <span className="font-normal text-ash">opcional</span>
+              </label>
+              <input
+                id="motivo-anular-compra"
+                value={motivoAnular}
+                onChange={(e) => setMotivoAnular(e.target.value)}
+                placeholder="ej. Factura duplicada o error en precios"
+                className="h-10 w-full rounded-md border border-line-strong bg-card px-3 text-[13.5px] text-ink outline-none focus:ring-2 focus:ring-cyan"
+              />
+              <div className="mt-3 flex gap-2">
+                <button
+                  type="button"
+                  disabled={ocupado}
+                  onClick={() => setConfirmandoAnular(false)}
+                  className="h-9 flex-1 rounded-full border border-line bg-card text-[12.5px] text-ink"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={ocupado}
+                  onClick={() => manejarAnular(doc)}
+                  className="h-9 flex-[1.3] rounded-full bg-soot text-[12.5px] font-medium text-white disabled:opacity-60"
+                >
+                  {ocupado ? "Anulando…" : "Sí, anular"}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </>
+    );
+  }
+
   return (
-    <div className="pb-24">
+    <div className="pb-24 lg:pb-8">
       {aviso && (
         <p
           role="status"
@@ -215,11 +399,51 @@ export function ComprasLista({
         </p>
       )}
 
-      {/* Resumen superior */}
-      <div className="grid grid-cols-3 gap-2">
+      {/* Barra de búsqueda y filtros en 1 fila en PC */}
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+        <div className="flex h-11 flex-1 items-center gap-2.5 rounded-md border border-line-strong bg-card px-3.5 focus-within:ring-2 focus-within:ring-cyan lg:h-10 lg:max-w-md">
+          <Search size={18} className="text-ash" />
+          <input
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            placeholder="Buscar compra, factura, proveedor o RIF"
+            className="h-full flex-1 bg-transparent text-base text-ink outline-none placeholder:text-warm lg:text-[14px]"
+          />
+          {busqueda && (
+            <button
+              type="button"
+              onClick={() => setBusqueda("")}
+              aria-label="Limpiar búsqueda"
+              className="text-ash hover:text-ink"
+            >
+              <X size={16} />
+            </button>
+          )}
+        </div>
+
+        <div className="flex gap-1.5 overflow-x-auto pb-1 lg:pb-0">
+          {FILTROS.map((f) => (
+            <button
+              key={f.clave}
+              type="button"
+              onClick={() => setFiltro(f.clave)}
+              className={`h-8 shrink-0 rounded-full border px-3 text-[12.5px] ${
+                filtro === f.clave
+                  ? "border-soot bg-soot text-white"
+                  : "border-line bg-card text-ink"
+              }`}
+            >
+              {f.nombre}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {/* KPIs */}
+      <div className="mt-3 grid grid-cols-3 gap-2 lg:max-w-2xl lg:gap-3">
         <div className="rounded-[10px] border border-line bg-card px-3 py-2.5 shadow-card">
           <p className="text-[11px] uppercase tracking-[0.04em] text-ash">Confirmadas</p>
-          <p className="truncate font-display text-lg text-ink">
+          <p className="truncate font-display text-lg text-ink lg:text-xl">
             {formatoDinero(resumen.totalConfirmadas)}
           </p>
         </div>
@@ -243,58 +467,19 @@ export function ComprasLista({
           className="rounded-[10px] border border-line bg-card px-3 py-2.5 text-left shadow-card"
         >
           <p className="text-[11px] uppercase tracking-[0.04em] text-ash">Por pagar</p>
-          <p className="truncate font-display text-lg text-ink">
+          <p className="truncate font-display text-lg text-ink lg:text-xl">
             {formatoDinero(resumen.saldoPorPagar)}
           </p>
         </button>
       </div>
 
-      {/* Buscador */}
-      <div className="mt-3 flex h-11 items-center gap-2.5 rounded-md border border-line-strong bg-card px-3.5 focus-within:ring-2 focus-within:ring-cyan">
-        <Search size={18} className="text-ash" />
-        <input
-          value={busqueda}
-          onChange={(e) => setBusqueda(e.target.value)}
-          placeholder="Buscar compra, factura, proveedor o RIF"
-          className="h-full flex-1 bg-transparent text-base text-ink outline-none placeholder:text-warm"
-        />
-        {busqueda && (
-          <button
-            type="button"
-            onClick={() => setBusqueda("")}
-            aria-label="Limpiar búsqueda"
-            className="text-ash hover:text-ink"
-          >
-            <X size={16} />
-          </button>
-        )}
-      </div>
-
-      {/* Filtros */}
-      <div className="mt-2.5 flex gap-1.5 overflow-x-auto pb-1">
-        {FILTROS.map((f) => (
-          <button
-            key={f.clave}
-            type="button"
-            onClick={() => setFiltro(f.clave)}
-            className={`h-8 shrink-0 rounded-full border px-3 text-[12.5px] ${
-              filtro === f.clave
-                ? "border-soot bg-soot text-white"
-                : "border-line bg-card text-ink"
-            }`}
-          >
-            {f.nombre}
-          </button>
-        ))}
-      </div>
-
       <p className="mt-2.5 text-[12.5px]">
-        {filtradas.length} {filtradas.length === 1 ? "compra" : "compras"} · toca{" "}
-        <b className="text-ink">⋯</b> para ver monto Bs, formato factura o exportar
+        {filtradas.length} {filtradas.length === 1 ? "compra" : "compras"}
+        <span className="lg:hidden"> · toca <b className="text-ink">⋯</b> para ver monto Bs, formato factura o exportar</span>
       </p>
 
-      {/* Lista de compras */}
-      <ul className="mt-2 rounded-[10px] border border-line bg-card px-3.5 shadow-card">
+      {/* LISTA MÓVIL (< lg) */}
+      <ul className="mt-2 rounded-[10px] border border-line bg-card px-3.5 shadow-card lg:hidden">
         {filtradas.map((c) => (
           <li
             key={c.id}
@@ -370,7 +555,6 @@ export function ComprasLista({
               </div>
             </button>
 
-            {/* Botón "..." solicitado */}
             <button
               type="button"
               onClick={() => abrirMenu(c)}
@@ -391,9 +575,138 @@ export function ComprasLista({
         )}
       </ul>
 
-      {/* Botón flotante + Nueva compra */}
+      {/* VISTA DESKTOP MASTER-DETAIL (lg+) */}
+      <div className="mt-2 hidden lg:grid lg:grid-cols-12 lg:items-start lg:gap-5">
+        <div className="overflow-hidden rounded-[12px] border border-line bg-card shadow-card lg:col-span-8">
+          <table className="w-full text-left text-[13px]">
+            <thead className="border-b border-line bg-canvas text-[11.5px] uppercase tracking-[0.04em] text-ash">
+              <tr>
+                <th className="px-4 py-3 font-medium">Doc. / Fact.</th>
+                <th className="px-4 py-3 font-medium">Proveedor</th>
+                <th className="px-4 py-3 font-medium">Fecha</th>
+                <th className="px-4 py-3 font-medium">Estatus / Pago</th>
+                <th className="px-4 py-3 text-right font-medium">Total $ / Bs</th>
+                <th className="px-3 py-3 text-right font-medium">⋯</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {filtradas.map((c) => {
+                const activa = selDesktop?.id === c.id;
+                return (
+                  <tr
+                    key={c.id}
+                    onClick={() => seleccionarDesktop(c)}
+                    className={`cursor-pointer transition-colors ${
+                      activa ? "bg-wash/45" : "hover:bg-canvas"
+                    }`}
+                  >
+                    <td className="px-4 py-3">
+                      <p className="font-mono text-[12.5px] font-semibold text-ink">
+                        {c.numero}
+                      </p>
+                      {c.numeroFactura && (
+                        <p className="font-mono text-[11px] text-ash">{c.numeroFactura}</p>
+                      )}
+                    </td>
+                    <td className="px-4 py-3">
+                      <p
+                        className={`font-medium ${
+                          c.estado === "anulada" ? "text-ash line-through" : "text-ink"
+                        }`}
+                      >
+                        {c.proveedorNombre}
+                      </p>
+                      {c.proveedorRif && (
+                        <p className="text-[11px] text-ash">{c.proveedorRif}</p>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-warm">{c.fechaTexto}</td>
+                    <td className="px-4 py-3">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${claseBadgeEstado(
+                            c.estado
+                          )}`}
+                        >
+                          {etiquetaEstado(c.estado)}
+                        </span>
+                        {c.estado !== "anulada" && (
+                          <span className="rounded-full border border-line bg-canvas px-2 py-0.5 text-[11px] text-warm">
+                            {ESTADO_PAGO_LABEL[c.estadoPago]} {c.monedaPago}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <p
+                        className={`font-display text-[15px] ${
+                          c.estado === "anulada" ? "text-ash line-through" : "text-ink"
+                        }`}
+                      >
+                        {formatoDinero(c.total)}
+                      </p>
+                      {c.montoBs > 0 && (
+                        <p className="text-[11.5px] font-medium text-cyan-edge">
+                          {formatoBs(c.montoBs)}
+                        </p>
+                      )}
+                    </td>
+                    <td className="px-3 py-3 text-right">
+                      <span className="inline-grid size-8 place-items-center rounded-full border border-line bg-card text-ink">
+                        <MoreHorizontal size={15} />
+                      </span>
+                    </td>
+                  </tr>
+                );
+              })}
+              {filtradas.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-4 py-10 text-center text-[13px] text-warm">
+                    No hay compras que coincidan con tu búsqueda.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Panel derecho fijo con la compra seleccionada */}
+        <aside className="sticky top-20 rounded-[12px] border border-line bg-card p-5 shadow-card lg:col-span-4">
+          {selDesktop ? (
+            <div>
+              <div className="mb-3 flex items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <h3 className="truncate font-display text-xl text-ink">
+                      {selDesktop.numero}
+                    </h3>
+                    <span
+                      className={`rounded-full border px-2.5 text-[11px] font-medium ${claseBadgeEstado(
+                        selDesktop.estado
+                      )}`}
+                    >
+                      {etiquetaEstado(selDesktop.estado)}
+                    </span>
+                  </div>
+                  <p className="truncate text-[12.5px] text-warm">
+                    {selDesktop.proveedorNombre}
+                    {selDesktop.numeroFactura ? ` · Fact. ${selDesktop.numeroFactura}` : ""}
+                  </p>
+                </div>
+              </div>
+              {renderPanelDetalle(selDesktop)}
+            </div>
+          ) : (
+            <p className="py-10 text-center text-[13px] text-ash">
+              Selecciona una compra de la tabla para ver su detalle.
+            </p>
+          )}
+        </aside>
+      </div>
+
+      {/* Botón flotante + Nueva compra (solo móvil) */}
       {puedeEditar && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md justify-end px-4">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md justify-end px-4 lg:hidden">
           <Link
             href="/compras/nueva"
             className="pointer-events-auto flex h-12 items-center gap-2 rounded-full border border-cyan-edge bg-cyan px-5 font-medium text-white shadow-float"
@@ -404,11 +717,11 @@ export function ComprasLista({
         </div>
       )}
 
-      {/* HOJA INFERIOR DEL MENÚ "..." (exacta al Mockup 4) */}
+      {/* HOJA INFERIOR DEL MENÚ "..." (solo móvil) */}
       <div
         onClick={cerrarMenu}
         aria-hidden
-        className={`fixed inset-0 z-40 bg-ink/25 backdrop-blur-[3px] transition-opacity duration-300 ${
+        className={`fixed inset-0 z-40 bg-ink/25 backdrop-blur-[3px] transition-opacity duration-300 lg:hidden ${
           sel ? "opacity-100" : "pointer-events-none opacity-0"
         }`}
       />
@@ -416,7 +729,7 @@ export function ComprasLista({
         role="dialog"
         aria-label="Opciones de compra"
         inert={!sel}
-        className={`fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[88dvh] max-w-md flex-col rounded-t-2xl border-t border-line bg-card transition-transform duration-300 ${
+        className={`fixed inset-x-0 bottom-0 z-50 mx-auto flex max-h-[88dvh] max-w-md flex-col rounded-t-2xl border-t border-line bg-card transition-transform duration-300 lg:hidden ${
           sel ? "translate-y-0" : "translate-y-full"
         }`}
       >
@@ -456,161 +769,7 @@ export function ComprasLista({
 
         {sel && (
           <div className="flex-1 overflow-y-auto px-5 pb-[max(1.5rem,env(safe-area-inset-bottom))]">
-            {/* Resumen financiero 3 columnas: Monto $, Tasa día, Monto Bs */}
-            <div className="grid grid-cols-3 divide-x divide-line rounded-[12px] border border-line bg-canvas py-3 text-center">
-              <div className="px-2">
-                <p className="text-[11px] text-ash">Monto $</p>
-                <p className="mt-0.5 truncate font-display text-[15px] text-ink">
-                  {formatoDinero(sel.total)}
-                </p>
-              </div>
-              <div className="px-2">
-                <p className="text-[11px] text-ash">Tasa día</p>
-                <p className="mt-0.5 truncate font-display text-[15px] text-ink">
-                  {formatoTasa(sel.tasaCambio)}
-                </p>
-              </div>
-              <div className="px-2">
-                <p className="text-[11px] text-ash">Monto Bs</p>
-                <p className="mt-0.5 truncate font-display text-[15px] text-cyan-edge">
-                  {sel.montoBs > 0 ? formatoBs(sel.montoBs) : "—"}
-                </p>
-              </div>
-            </div>
-
-            {/* Línea de pago / abono / saldo + fechas */}
-            <p className="mt-2.5 text-center text-[12px] text-warm">
-              Pago: <b className="text-ink">{MONEDAS_LABEL[sel.monedaPago]}</b>
-              {" · "}
-              {sel.estadoPago === "pagado"
-                ? "Pagada completa"
-                : sel.estadoPago === "abonado"
-                  ? `Abonado ${formatoMoneda(sel.montoPagado, sel.monedaPago)} · Saldo ${formatoDinero(sel.saldoPendienteUsd)}`
-                  : `Saldo pendiente ${formatoDinero(sel.saldoPendienteUsd)}`}
-            </p>
-            <p className="mt-0.5 text-center text-[11.5px] text-ash">
-              Fact: {sel.fechaTexto} · Reg: {sel.fechaRegistroTexto} · {sel.almacenNombre}
-            </p>
-
-            {(sel.observacionFinal || sel.descripcion) && (
-              <p className="mt-2.5 rounded-lg border border-line bg-canvas px-3 py-2 text-[12px] text-ink">
-                {sel.observacionFinal || sel.descripcion}
-              </p>
-            )}
-
-            {errorHoja && (
-              <p
-                role="alert"
-                className="mt-3 rounded-md border border-line-strong bg-canvas px-3 py-2 text-[13px] text-ink"
-              >
-                {errorHoja}
-              </p>
-            )}
-
-            {/* Acciones del menú "..." */}
-            <div className="mt-4 space-y-2.5">
-              {!confirmandoAnular ? (
-                <>
-                  <Link
-                    href={`/compras/${sel.id}/factura`}
-                    className="flex h-12 w-full items-center justify-center gap-2 rounded-full border border-cyan-edge bg-cyan font-medium text-white"
-                  >
-                    <FileText size={17} />
-                    Ver formato factura de compra
-                  </Link>
-
-                  <button
-                    type="button"
-                    onClick={() => descargarCsvCompra(sel)}
-                    className="flex h-11 w-full items-center justify-center gap-2 rounded-full border border-line-strong bg-card text-[13.5px] font-medium text-ink"
-                  >
-                    <Download size={16} />
-                    Exportar (Excel CSV)
-                  </button>
-
-                  {sel.estado === "pendiente" && puedeEditar && (
-                    <button
-                      type="button"
-                      disabled={ocupado}
-                      onClick={manejarProcesar}
-                      className="flex h-11 w-full items-center justify-center gap-2 rounded-full bg-soot text-[13.5px] font-medium text-white disabled:opacity-60"
-                    >
-                      <CheckCircle2 size={16} />
-                      {ocupado ? "Procesando…" : "Confirmar e ingresar a stock"}
-                    </button>
-                  )}
-
-                  {esAdmin && sel.estado !== "anulada" && (
-                    <Link
-                      href={`/compras/${sel.id}/editar`}
-                      className="flex h-11 w-full items-center justify-between rounded-full border border-line-strong bg-card px-4 text-[13.5px] font-medium text-ink"
-                    >
-                      <span className="flex items-center gap-2">
-                        <Pencil size={15} />
-                        Editar factura
-                      </span>
-                      <span className="rounded-full bg-soot px-2.5 py-0.5 text-[11px] text-white">
-                        Solo Admin
-                      </span>
-                    </Link>
-                  )}
-
-                  {puedeEditar && sel.estado !== "anulada" && (
-                    <button
-                      type="button"
-                      disabled={ocupado}
-                      onClick={() => {
-                        setErrorHoja("");
-                        setConfirmandoAnular(true);
-                      }}
-                      className="flex h-11 w-full items-center justify-center gap-2 rounded-full border border-line bg-card text-[13.5px] text-warm hover:text-ink"
-                    >
-                      <RotateCcw size={15} />
-                      Anular compra
-                    </button>
-                  )}
-                </>
-              ) : (
-                <div className="rounded-[10px] border border-line-strong bg-canvas p-3.5">
-                  <p className="text-[13px] text-ink">
-                    {sel.estado === "confirmada"
-                      ? "Al anular esta compra se revertirán automáticamente las entradas de stock en Inventario."
-                      : "¿Seguro que deseas anular esta compra pendiente?"}
-                  </p>
-                  <label
-                    htmlFor="motivo-anular-compra"
-                    className="mb-1 mt-2.5 block text-[12px] font-medium text-ink"
-                  >
-                    Motivo <span className="font-normal text-ash">opcional</span>
-                  </label>
-                  <input
-                    id="motivo-anular-compra"
-                    value={motivoAnular}
-                    onChange={(e) => setMotivoAnular(e.target.value)}
-                    placeholder="ej. Factura duplicada o error en precios"
-                    className="h-10 w-full rounded-md border border-line-strong bg-card px-3 text-[14px] text-ink outline-none focus:ring-2 focus:ring-cyan"
-                  />
-                  <div className="mt-3 flex gap-2">
-                    <button
-                      type="button"
-                      disabled={ocupado}
-                      onClick={() => setConfirmandoAnular(false)}
-                      className="h-10 flex-1 rounded-full border border-line bg-card text-[13px] text-ink"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      type="button"
-                      disabled={ocupado}
-                      onClick={manejarAnular}
-                      className="h-10 flex-[1.3] rounded-full bg-soot text-[13px] font-medium text-white disabled:opacity-60"
-                    >
-                      {ocupado ? "Anulando…" : "Sí, anular compra"}
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
+            {renderPanelDetalle(sel)}
           </div>
         )}
       </div>

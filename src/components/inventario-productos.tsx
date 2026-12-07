@@ -82,6 +82,7 @@ export function InventarioProductos({
   const [aviso, setAviso] = useState("");
 
   const [sel, setSel] = useState<ProductoFila | null>(null);
+  const [selDesktopId, setSelDesktopId] = useState<string | null>(productos[0]?.id ?? null);
   const [nuevoAbierto, setNuevoAbierto] = useState(false);
   const [editando, setEditando] = useState<ProductoFila | null>(null);
   const [movAbierto, setMovAbierto] = useState(false);
@@ -140,105 +141,142 @@ export function InventarioProductos({
     setMovAbierto(true);
   }
 
+  const selDesktop = useMemo(
+    () => filtrados.find((p) => p.id === selDesktopId) ?? filtrados[0] ?? null,
+    [filtrados, selDesktopId]
+  );
+
   return (
-    <div className="pb-24">
+    <div className="pb-24 lg:pb-8">
       {aviso && (
         <p role="status" className="mb-3 rounded-md border border-line bg-card px-3 py-2.5 text-[13px] text-ink">
           {aviso}
         </p>
       )}
 
-      {/* Resumen compacto */}
-      <div className={`grid gap-2 ${puedeCostos ? "grid-cols-3" : "grid-cols-2"}`}>
-        <div className="rounded-[10px] border border-line bg-card px-3 py-2.5 shadow-card">
-          <p className="text-[11px] uppercase tracking-[0.04em] text-ash">Productos</p>
-          <p className="font-display text-xl text-ink">{resumen.activos}</p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setFiltro(filtro === "bajo" ? "activos" : "bajo")}
-          className="rounded-[10px] border border-line bg-card px-3 py-2.5 text-left shadow-card"
-        >
-          <p className="text-[11px] uppercase tracking-[0.04em] text-ash">Stock bajo</p>
-          <p className={`font-display text-xl ${resumen.bajos > 0 ? "text-cyan-edge" : "text-ink"}`}>
-            {resumen.bajos}
-          </p>
-        </button>
-        {puedeCostos && (
+      {/* Resumen compacto + acciones en PC */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-stretch lg:justify-between">
+        <div className={`grid flex-1 gap-2 lg:max-w-xl ${puedeCostos ? "grid-cols-3" : "grid-cols-2"}`}>
           <div className="rounded-[10px] border border-line bg-card px-3 py-2.5 shadow-card">
-            <p className="text-[11px] uppercase tracking-[0.04em] text-ash">Valorado</p>
-            <p className="truncate font-display text-lg text-ink">
-              {formatoDinero(resumen.valorTotal)}
+            <p className="text-[11px] uppercase tracking-[0.04em] text-ash">Productos</p>
+            <p className="font-display text-xl text-ink">{resumen.activos}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFiltro(filtro === "bajo" ? "activos" : "bajo")}
+            className="rounded-[10px] border border-line bg-card px-3 py-2.5 text-left shadow-card"
+          >
+            <p className="text-[11px] uppercase tracking-[0.04em] text-ash">Stock bajo</p>
+            <p className={`font-display text-xl ${resumen.bajos > 0 ? "text-cyan-edge" : "text-ink"}`}>
+              {resumen.bajos}
             </p>
+          </button>
+          {puedeCostos && (
+            <div className="rounded-[10px] border border-line bg-card px-3 py-2.5 shadow-card">
+              <p className="text-[11px] uppercase tracking-[0.04em] text-ash">Valorado</p>
+              <p className="truncate font-display text-lg text-ink">
+                {formatoDinero(resumen.valorTotal)}
+              </p>
+            </div>
+          )}
+        </div>
+
+        {puedeEditar && (
+          <div className="hidden items-center gap-2 lg:flex">
+            <button
+              type="button"
+              onClick={() => {
+                setAviso("");
+                setMovProdId(selDesktop?.id);
+                setMovTipo("entrada");
+                setMovAbierto(true);
+              }}
+              className="flex h-10 items-center gap-1.5 rounded-full border border-line-strong bg-card px-4 text-[13px] font-medium text-ink transition-colors hover:border-ink"
+            >
+              <Plus size={16} />
+              Movimiento
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAviso("");
+                setNuevoAbierto(true);
+              }}
+              className="flex h-10 items-center gap-1.5 rounded-full border border-cyan-edge bg-cyan px-4 text-[13px] font-medium text-white shadow-card"
+            >
+              <Plus size={16} strokeWidth={2.2} />
+              Nuevo producto
+            </button>
           </div>
         )}
       </div>
 
-      {/* Buscador */}
-      <div className="mt-3 flex h-11 items-center gap-2.5 rounded-md border border-line-strong bg-card px-3.5 focus-within:ring-2 focus-within:ring-cyan">
-        <Search size={18} className="text-ash" />
-        <input
-          value={busqueda}
-          onChange={(e) => setBusqueda(e.target.value)}
-          placeholder="Buscar por nombre o código"
-          className="h-full flex-1 bg-transparent text-base text-ink outline-none placeholder:text-warm"
-        />
-      </div>
-
-      {/* Filtros en píldoras */}
-      <div className="mt-2.5 flex items-center gap-1.5 overflow-x-auto pb-0.5">
-        {FILTROS.map((f) => (
-          <button
-            key={f.clave}
-            type="button"
-            onClick={() => setFiltro(f.clave)}
-            className={`h-8 shrink-0 rounded-full border px-3 text-[12.5px] ${
-              filtro === f.clave ? "border-soot bg-soot text-white" : "border-line bg-card text-ink"
-            }`}
-          >
-            {f.nombre}
-          </button>
-        ))}
-      </div>
-
-      {/* Filtros de categoría y almacén */}
-      {(categorias.length > 0 || almacenes.length > 1) && (
-        <div className="mt-2 flex gap-2">
-          {categorias.length > 0 && (
-            <select
-              value={filtroCat}
-              onChange={(e) => setFiltroCat(e.target.value)}
-              aria-label="Filtrar por categoría"
-              className="h-8 min-w-0 flex-1 rounded-full border border-line bg-card px-2.5 text-[12.5px] text-ink outline-none"
-            >
-              <option value="">Todas las categorías</option>
-              {categorias.map((c) => (
-                <option key={c.id} value={c.id}>{c.nombre}</option>
-              ))}
-            </select>
-          )}
-          {almacenes.length > 1 && (
-            <select
-              value={filtroAlm}
-              onChange={(e) => setFiltroAlm(e.target.value)}
-              aria-label="Filtrar por almacén"
-              className="h-8 min-w-0 flex-1 rounded-full border border-line bg-card px-2.5 text-[12.5px] text-ink outline-none"
-            >
-              <option value="">Todos los almacenes</option>
-              {almacenes.map((a) => (
-                <option key={a.id} value={a.id}>{a.nombre}</option>
-              ))}
-            </select>
-          )}
+      {/* Barra de búsqueda y filtros (apilada en móvil, 1 línea en PC) */}
+      <div className="mt-3 flex flex-col gap-2 lg:flex-row lg:items-center">
+        <div className="flex h-11 flex-1 items-center gap-2.5 rounded-md border border-line-strong bg-card px-3.5 focus-within:ring-2 focus-within:ring-cyan lg:h-10 lg:max-w-sm">
+          <Search size={18} className="text-ash" />
+          <input
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            placeholder="Buscar por nombre o código"
+            className="h-full flex-1 bg-transparent text-base text-ink outline-none placeholder:text-warm lg:text-[14px]"
+          />
         </div>
-      )}
+
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 lg:pb-0">
+          {FILTROS.map((f) => (
+            <button
+              key={f.clave}
+              type="button"
+              onClick={() => setFiltro(f.clave)}
+              className={`h-8 shrink-0 rounded-full border px-3 text-[12.5px] ${
+                filtro === f.clave ? "border-soot bg-soot text-white" : "border-line bg-card text-ink"
+              }`}
+            >
+              {f.nombre}
+            </button>
+          ))}
+        </div>
+
+        {(categorias.length > 0 || almacenes.length > 1) && (
+          <div className="flex gap-2 lg:ml-auto">
+            {categorias.length > 0 && (
+              <select
+                value={filtroCat}
+                onChange={(e) => setFiltroCat(e.target.value)}
+                aria-label="Filtrar por categoría"
+                className="h-8 min-w-0 flex-1 rounded-full border border-line bg-card px-2.5 text-[12.5px] text-ink outline-none lg:flex-none"
+              >
+                <option value="">Todas las categorías</option>
+                {categorias.map((c) => (
+                  <option key={c.id} value={c.id}>{c.nombre}</option>
+                ))}
+              </select>
+            )}
+            {almacenes.length > 1 && (
+              <select
+                value={filtroAlm}
+                onChange={(e) => setFiltroAlm(e.target.value)}
+                aria-label="Filtrar por almacén"
+                className="h-8 min-w-0 flex-1 rounded-full border border-line bg-card px-2.5 text-[12.5px] text-ink outline-none lg:flex-none"
+              >
+                <option value="">Todos los almacenes</option>
+                {almacenes.map((a) => (
+                  <option key={a.id} value={a.id}>{a.nombre}</option>
+                ))}
+              </select>
+            )}
+          </div>
+        )}
+      </div>
 
       <p className="mt-3 text-[12.5px]">
-        {filtrados.length} {filtrados.length === 1 ? "producto" : "productos"} · Toca uno para ver stock o registrar entrada/salida
+        {filtrados.length} {filtrados.length === 1 ? "producto" : "productos"}
+        <span className="lg:hidden"> · Toca uno para ver stock o registrar entrada/salida</span>
       </p>
 
-      {/* Lista de productos */}
-      <ul className="mt-2 rounded-[10px] border border-line bg-card px-3.5 shadow-card">
+      {/* Lista móvil (< lg) */}
+      <ul className="mt-2 rounded-[10px] border border-line bg-card px-3.5 shadow-card lg:hidden">
         {filtrados.map((p) => {
           const s = stockDe(p);
           const bajo = p.activo && p.stockMinimo > 0 && s <= p.stockMinimo;
@@ -307,9 +345,221 @@ export function InventarioProductos({
         )}
       </ul>
 
-      {/* Botón flotante para crear producto */}
+      {/* Vista Desktop Master-Detail (lg+) */}
+      <div className="mt-2 hidden lg:grid lg:grid-cols-12 lg:items-start lg:gap-5">
+        <div className="overflow-hidden rounded-[12px] border border-line bg-card shadow-card lg:col-span-8">
+          <table className="w-full text-left text-[13px]">
+            <thead className="border-b border-line bg-canvas text-[11.5px] uppercase tracking-[0.04em] text-ash">
+              <tr>
+                <th className="px-4 py-3 font-medium">Código</th>
+                <th className="px-4 py-3 font-medium">Producto</th>
+                <th className="px-4 py-3 text-right font-medium">Stock</th>
+                {puedeCostos && <th className="px-4 py-3 text-right font-medium">Costo</th>}
+                <th className="px-4 py-3 text-right font-medium">Venta</th>
+                {puedeEditar && <th className="px-4 py-3 text-right font-medium">Acciones</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {filtrados.map((p) => {
+                const s = stockDe(p);
+                const bajo = p.activo && p.stockMinimo > 0 && s <= p.stockMinimo;
+                const eqEmpaque = equivalenteEmpaque(s, p.empaqueFactor, p.empaqueNombre);
+                const activoSel = selDesktop?.id === p.id;
+                return (
+                  <tr
+                    key={p.id}
+                    onClick={() => setSelDesktopId(p.id)}
+                    className={`cursor-pointer transition-colors ${
+                      activoSel ? "bg-wash/45" : "hover:bg-canvas"
+                    }`}
+                  >
+                    <td className="px-4 py-3 font-mono text-[12.5px] font-medium text-ink">
+                      {p.codigo}
+                    </td>
+                    <td className="px-4 py-3">
+                      <p className={`font-medium ${p.activo ? "text-ink" : "text-ash"}`}>
+                        {p.nombre}
+                      </p>
+                      {p.categoriaNombre && (
+                        <p className="text-[11.5px] text-ash">{p.categoriaNombre}</p>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <span
+                        className={`inline-block font-medium ${
+                          bajo
+                            ? "rounded-full bg-wash px-2 py-0.5 text-cyan-edge"
+                            : "text-ink"
+                        }`}
+                      >
+                        {formatoCantidad(s, p.medida)}
+                      </span>
+                      {eqEmpaque && (
+                        <p className="text-[11.5px] text-ash">{eqEmpaque}</p>
+                      )}
+                    </td>
+                    {puedeCostos && (
+                      <td className="px-4 py-3 text-right text-warm">
+                        {formatoDinero(p.costoPromedio ?? 0)}
+                      </td>
+                    )}
+                    <td className="px-4 py-3 text-right font-medium text-ink">
+                      {formatoDinero(p.precioVenta)}
+                    </td>
+                    {puedeEditar && (
+                      <td
+                        className="px-4 py-3 text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {p.activo && (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              title="Registrar entrada"
+                              onClick={() => abrirMovimientoRapido(p, "entrada")}
+                              className="grid size-7 place-items-center rounded-full border border-cyan-edge/50 bg-wash/60 text-cyan-edge hover:bg-cyan hover:text-white"
+                            >
+                              <ArrowDownLeft size={14} />
+                            </button>
+                            <button
+                              type="button"
+                              title="Registrar salida"
+                              onClick={() => abrirMovimientoRapido(p, "salida")}
+                              className="grid size-7 place-items-center rounded-full border border-line bg-canvas text-ink hover:bg-soot hover:text-white"
+                            >
+                              <ArrowUpRight size={14} />
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+              {filtrados.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-4 py-10 text-center text-[13px] text-warm">
+                    No se encontraron productos con ese filtro.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Panel lateral derecho fijo de detalle (PC) */}
+        <aside className="sticky top-20 rounded-[12px] border border-line bg-card p-5 shadow-card lg:col-span-4">
+          {selDesktop ? (
+            <div>
+              <div className="flex items-start justify-between gap-2">
+                <h3 className="font-display text-xl leading-snug text-ink">
+                  {selDesktop.nombre}
+                </h3>
+                <span className="shrink-0 rounded-full border border-line bg-canvas px-2.5 py-0.5 font-mono text-[11.5px] font-medium text-ink">
+                  {selDesktop.codigo}
+                </span>
+              </div>
+              {selDesktop.categoriaNombre && (
+                <p className="mt-0.5 text-[12.5px] text-ash">{selDesktop.categoriaNombre}</p>
+              )}
+
+              <div className="mt-4 rounded-[10px] border border-line bg-canvas p-3.5">
+                <p className="text-[11px] uppercase tracking-[0.05em] text-ash">Stock total</p>
+                <p className="mt-0.5 font-display text-2xl text-ink">
+                  {formatoCantidad(selDesktop.stockTotal, selDesktop.medida)}
+                </p>
+                {selDesktop.empaqueFactor && (
+                  <p className="mt-0.5 text-[12px] text-cyan-edge">
+                    Equivale a{" "}
+                    {equivalenteEmpaque(
+                      selDesktop.stockTotal,
+                      selDesktop.empaqueFactor,
+                      selDesktop.empaqueNombre
+                    )}{" "}
+                    (×{deMilesimas(selDesktop.empaqueFactor)})
+                  </p>
+                )}
+              </div>
+
+              {almacenes.length > 0 && (
+                <div className="mt-3.5">
+                  <p className="text-[11px] font-medium uppercase tracking-[0.05em] text-ash">
+                    Stock por almacén
+                  </p>
+                  <ul className="mt-1.5 divide-y divide-line rounded-[10px] border border-line px-3">
+                    {almacenes.map((a) => (
+                      <li key={a.id} className="flex justify-between py-2 text-[13px]">
+                        <span>{a.nombre}</span>
+                        <span className="font-medium text-ink">
+                          {formatoCantidad(selDesktop.stockPorAlmacen[a.id] ?? 0, selDesktop.medida)}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              <div className={`mt-3.5 grid gap-2 ${puedeCostos ? "grid-cols-2" : "grid-cols-1"}`}>
+                <div className="rounded-[10px] border border-line bg-canvas px-3 py-2">
+                  <p className="text-[11px] text-ash">Venta</p>
+                  <p className="font-display text-base text-ink">
+                    {formatoDinero(selDesktop.precioVenta)}
+                  </p>
+                </div>
+                {puedeCostos && (
+                  <div className="rounded-[10px] border border-line bg-canvas px-3 py-2">
+                    <p className="text-[11px] text-ash">Costo prom.</p>
+                    <p className="font-display text-base text-ink">
+                      {formatoDinero(selDesktop.costoPromedio ?? 0)}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {puedeEditar && (
+                <div className="mt-4 space-y-2">
+                  {selDesktop.activo && (
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => abrirMovimientoRapido(selDesktop, "entrada")}
+                        className="flex h-10 items-center justify-center gap-1.5 rounded-full border border-cyan-edge bg-cyan text-[13px] font-medium text-white"
+                      >
+                        <ArrowDownLeft size={16} />
+                        Entrada
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => abrirMovimientoRapido(selDesktop, "salida")}
+                        className="flex h-10 items-center justify-center gap-1.5 rounded-full bg-soot text-[13px] font-medium text-white"
+                      >
+                        <ArrowUpRight size={16} />
+                        Salida
+                      </button>
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setEditando(selDesktop)}
+                    className="flex h-10 w-full items-center justify-center gap-1.5 rounded-full border border-line-strong bg-card text-[13px] font-medium text-ink hover:border-ink"
+                  >
+                    <Pencil size={14} />
+                    Editar producto
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <p className="py-10 text-center text-[13px] text-ash">
+              Selecciona un producto de la tabla para ver su detalle.
+            </p>
+          )}
+        </aside>
+      </div>
+
+      {/* Botón flotante para crear producto (solo móvil) */}
       {puedeEditar && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md justify-end px-4">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[max(1.5rem,env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md justify-end px-4 lg:hidden">
           <button
             type="button"
             onClick={() => {

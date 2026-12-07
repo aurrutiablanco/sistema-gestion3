@@ -37,7 +37,7 @@ export function CompraFacturaVista({ compra: c, esAdmin }: Props) {
         : "Anulada";
 
   return (
-    <div className="pb-10">
+    <div className="mx-auto pb-10 lg:max-w-3xl">
       {/* Barra de acciones (oculta al imprimir/PDF) */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 print:hidden">
         <Link

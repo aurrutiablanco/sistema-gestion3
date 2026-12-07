@@ -131,52 +131,65 @@ export function ProveedoresLista({
   }
 
   return (
-    <div className="pb-24">
+    <div className="pb-24 lg:pb-8">
       {aviso && (
         <p role="status" className="mb-3 rounded-md border border-line bg-card px-3 py-2.5 text-[13px] text-ink">
           {aviso}
         </p>
       )}
 
-      {/* Buscador */}
-      <div className="flex h-11 items-center gap-2.5 rounded-md border border-line-strong bg-card px-3.5 focus-within:ring-2 focus-within:ring-cyan">
-        <Search size={18} className="text-ash" />
-        <input
-          value={busqueda}
-          onChange={(e) => setBusqueda(e.target.value)}
-          placeholder="Buscar código, nombre, RIF o teléfono"
-          className="h-full flex-1 bg-transparent text-base text-ink outline-none placeholder:text-warm"
-        />
-      </div>
+      {/* Buscador, filtros y botón crear en 1 fila en PC */}
+      <div className="flex flex-col gap-2.5 lg:flex-row lg:items-center">
+        <div className="flex h-11 flex-1 items-center gap-2.5 rounded-md border border-line-strong bg-card px-3.5 focus-within:ring-2 focus-within:ring-cyan lg:h-10 lg:max-w-md">
+          <Search size={18} className="text-ash" />
+          <input
+            value={busqueda}
+            onChange={(e) => setBusqueda(e.target.value)}
+            placeholder="Buscar código, nombre, RIF o teléfono"
+            className="h-full flex-1 bg-transparent text-base text-ink outline-none placeholder:text-warm lg:text-[14px]"
+          />
+        </div>
 
-      {/* Filtros */}
-      <div className="mt-2.5 flex gap-1.5">
-        {(
-          [
-            { clave: "activos", nombre: "Activos" },
-            { clave: "inactivos", nombre: "Inactivos" },
-          ] as const
-        ).map((f) => (
+        <div className="flex gap-1.5">
+          {(
+            [
+              { clave: "activos", nombre: "Activos" },
+              { clave: "inactivos", nombre: "Inactivos" },
+            ] as const
+          ).map((f) => (
+            <button
+              key={f.clave}
+              type="button"
+              onClick={() => setFiltro(f.clave)}
+              className={`h-8 rounded-full border px-3.5 text-[12.5px] ${
+                filtro === f.clave
+                  ? "border-soot bg-soot text-white"
+                  : "border-line bg-card text-ink"
+              }`}
+            >
+              {f.nombre}
+            </button>
+          ))}
+        </div>
+
+        {puedeEditar && (
           <button
-            key={f.clave}
             type="button"
-            onClick={() => setFiltro(f.clave)}
-            className={`h-8 rounded-full border px-3.5 text-[12.5px] ${
-              filtro === f.clave
-                ? "border-soot bg-soot text-white"
-                : "border-line bg-card text-ink"
-            }`}
+            onClick={abrirNuevo}
+            className="hidden h-10 items-center gap-1.5 rounded-full border border-cyan-edge bg-cyan px-4 text-[13px] font-medium text-white shadow-card lg:ml-auto lg:inline-flex"
           >
-            {f.nombre}
+            <Plus size={16} strokeWidth={2.2} />
+            Nuevo proveedor
           </button>
-        ))}
+        )}
       </div>
 
       <p className="mt-2.5 text-[12.5px]">
         {filtrados.length} {filtrados.length === 1 ? "proveedor" : "proveedores"}
       </p>
 
-      <ul className="mt-2 rounded-[10px] border border-line bg-card px-3.5 shadow-card">
+      {/* Lista móvil */}
+      <ul className="mt-2 rounded-[10px] border border-line bg-card px-3.5 shadow-card lg:hidden">
         {filtrados.map((p) => (
           <li key={p.id} className="border-b border-line last:border-b-0">
             <button
@@ -217,8 +230,59 @@ export function ProveedoresLista({
         )}
       </ul>
 
+      {/* Tabla Desktop (lg+) */}
+      <div className="mt-2 hidden overflow-hidden rounded-[12px] border border-line bg-card shadow-card lg:block">
+        <table className="w-full text-left text-[13px]">
+          <thead className="border-b border-line bg-canvas text-[11.5px] uppercase tracking-[0.04em] text-ash">
+            <tr>
+              <th className="px-4 py-3 font-medium">Código</th>
+              <th className="px-4 py-3 font-medium">Razón social</th>
+              <th className="px-4 py-3 font-medium">RIF</th>
+              <th className="px-4 py-3 font-medium">Teléfono</th>
+              <th className="px-4 py-3 font-medium">Dirección</th>
+              <th className="px-4 py-3 text-right font-medium">Crédito</th>
+              {puedeEditar && <th className="px-4 py-3 text-right font-medium">Acción</th>}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-line">
+            {filtrados.map((p) => (
+              <tr key={p.id} className="hover:bg-canvas">
+                <td className="px-4 py-3 font-mono text-[12.5px] font-medium text-ink">
+                  {p.codigo}
+                </td>
+                <td className="px-4 py-3 font-medium text-ink">{p.nombre}</td>
+                <td className="px-4 py-3 font-mono text-[12.5px] text-warm">{p.rif ?? "—"}</td>
+                <td className="px-4 py-3 text-warm">{p.telefono ?? "—"}</td>
+                <td className="max-w-xs truncate px-4 py-3 text-warm">{p.direccion ?? "—"}</td>
+                <td className="px-4 py-3 text-right text-ink">
+                  {p.diasCredito > 0 ? `${p.diasCredito} días` : "Contado"}
+                </td>
+                {puedeEditar && (
+                  <td className="px-4 py-3 text-right">
+                    <button
+                      type="button"
+                      onClick={() => abrirEditar(p)}
+                      className="rounded-full border border-line bg-card px-3 py-1 text-[12px] font-medium text-ink hover:border-cyan-edge"
+                    >
+                      Editar
+                    </button>
+                  </td>
+                )}
+              </tr>
+            ))}
+            {filtrados.length === 0 && (
+              <tr>
+                <td colSpan={7} className="px-4 py-10 text-center text-[13px] text-warm">
+                  No hay proveedores registrados con ese filtro.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+
       {puedeEditar && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md justify-end px-4">
+        <div className="pointer-events-none fixed inset-x-0 bottom-[max(1.25rem,env(safe-area-inset-bottom))] z-30 mx-auto flex max-w-md justify-end px-4 lg:hidden">
           <button
             type="button"
             onClick={abrirNuevo}
